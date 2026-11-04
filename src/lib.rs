@@ -9,6 +9,8 @@ mod fx;
 const MAX_DELAY_SECONDS: f32 = 2.0;
 /// History length for the granulizer and beat repeater (covers 1/4 note down to 30 BPM).
 const MAX_HISTORY_SECONDS: f32 = 2.0;
+const BYPASS_FADE_MS: f32 = 10.0;
+const REPEAT_FADE_MS: f32 = 4.0;
 
 /// Serial chain: Drive -> Clipper -> Filter -> Granulizer -> Beat Repeat -> Delay -> Shimmer -> Output.
 pub struct MultiFxRack {
@@ -20,11 +22,42 @@ pub struct MultiFxRack {
     granulizer: fx::Granulizer,
     repeater: fx::Repeater,
     shimmer: fx::Shimmer,
+    drive_aa: [fx::Adaa; 2],
+    clip_aa: [fx::Adaa; 2],
+    ramps: Ramps,
+    /// Shimmer state is cleared once after its bypass fade ends, so re-enabling starts clean
+    shimmer_dirty: bool,
+}
+
+/// One bypass fade per module.
+struct Ramps {
+    drive: fx::Ramp,
+    clip: fx::Ramp,
+    filter: fx::Ramp,
+    grain: fx::Ramp,
+    repeat: fx::Ramp,
+    delay: fx::Ramp,
+    shimmer: fx::Ramp,
+}
+
+impl Ramps {
+    fn new(sr: f32) -> Self {
+        let r = || fx::Ramp::new(sr, BYPASS_FADE_MS);
+        Self {
+            drive: r(),
+            clip: r(),
+            filter: r(),
+            grain: r(),
+            repeat: r(),
+            delay: r(),
+            shimmer: r(),
+        }
+    }
 }
 
 #[derive(Params)]
 pub struct RackParams {
-    #[persist = "editor-state"]
+    #[persist = "editor-state-v2"]
     editor_state: Arc<EguiState>,
     #[nested(group = "Drive")]
     drive: DriveParams,
@@ -253,7 +286,9 @@ impl Default for RackParams {
                     },
                 )
                 .with_step_size(1.0)
-                .with_unit(" st"),
+                .with_unit(" st")
+                // Adding 0.0 turns -0.0 into 0.0 so "-0 st" never shows up (breaks round-trips)
+                .with_value_to_string(Arc::new(|v| format!("{:.0}", v + 0.0))),
                 mix: percent_param("Mix", 0.5),
             },
             repeat: RepeatParams {
@@ -263,7 +298,7 @@ impl Default for RackParams {
             },
             delay: DelayParams {
                 on: BoolParam::new("Delay On", false),
-                // No smoother: smoothing the read position would pitch-shift the tail
+                // Smoothed with a fractional read, so automation glides like tape instead of clicking
                 time: FloatParam::new(
                     "Time",
                     350.0,
@@ -273,6 +308,7 @@ impl Default for RackParams {
                         factor: FloatRange::skew_factor(-1.0),
                     },
                 )
+                .with_smoother(SmoothingStyle::Linear(150.0))
                 .with_unit(" ms")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 feedback: FloatParam::new(
@@ -310,8 +346,12 @@ impl Default for MultiFxRack {
             write_pos: 0,
             // Real sizes come from initialize(); these just keep the struct valid until then
             granulizer: fx::Granulizer::new(1),
-            repeater: fx::Repeater::new(2),
+            repeater: fx::Repeater::new(8, 0),
             shimmer: fx::Shimmer::new(44_100.0),
+            drive_aa: [fx::Adaa::default(); 2],
+            clip_aa: [fx::Adaa::default(); 2],
+            ramps: Ramps::new(44_100.0),
+            shimmer_dirty: false,
         }
     }
 }
@@ -636,7 +676,18 @@ fn knob<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, accent: Co
         if response.drag_stopped() {
             setter.end_set_parameter(param);
         }
-        if response.double_clicked() {
+        // baseview hosts don't always report double clicks, so also time consecutive clicks
+        let mut double_clicked = response.double_clicked();
+        if response.clicked() {
+            let now = ui.input(|i| i.time);
+            let last: Option<f64> = ui.memory_mut(|m| {
+                let last = m.data.get_temp(response.id);
+                m.data.insert_temp(response.id, now);
+                last
+            });
+            double_clicked |= last.is_some_and(|t| now - t < 0.4);
+        }
+        if double_clicked {
             setter.begin_set_parameter(param);
             setter.set_parameter(param, param.default_plain_value());
             setter.end_set_parameter(param);
@@ -699,10 +750,6 @@ fn knob<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, accent: Co
                 .color(LCD_TEXT),
         );
     });
-}
-
-fn drive(x: f32, gain: f32) -> f32 {
-    (x * gain).tanh()
 }
 
 /// Cytomic TPT state variable filter, lowpass output.
@@ -906,8 +953,10 @@ impl Plugin for MultiFxRack {
         self.delay_buf = [vec![0.0; len], vec![0.0; len]];
         let history = (self.sample_rate * MAX_HISTORY_SECONDS) as usize;
         self.granulizer = fx::Granulizer::new(history);
-        self.repeater = fx::Repeater::new(history);
+        let repeat_fade = (self.sample_rate * REPEAT_FADE_MS / 1000.0) as usize;
+        self.repeater = fx::Repeater::new(history, repeat_fade);
         self.shimmer = fx::Shimmer::new(self.sample_rate);
+        self.ramps = Ramps::new(self.sample_rate);
         true
     }
 
@@ -918,6 +967,9 @@ impl Plugin for MultiFxRack {
         self.granulizer.reset();
         self.repeater.reset();
         self.shimmer.reset();
+        self.drive_aa = [fx::Adaa::default(); 2];
+        self.clip_aa = [fx::Adaa::default(); 2];
+        self.shimmer_dirty = false;
     }
 
     fn process(
@@ -929,7 +981,12 @@ impl Plugin for MultiFxRack {
         let p = &self.params;
         let sr = self.sample_rate;
         let delay_len = self.delay_buf[0].len();
-        let bpm = context.transport().tempo.unwrap_or(120.0) as f32;
+        // Hosts without a transport (or a bogus one) fall back to 120 BPM
+        let bpm = context
+            .transport()
+            .tempo
+            .filter(|t| t.is_finite() && *t >= 20.0)
+            .unwrap_or(120.0) as f32;
         let slice = (60.0 / bpm * p.repeat.division.value().beats() * sr) as usize;
         let grain_size = (p.grain.size.value() / 1000.0 * sr) as usize;
         let grain_spray = p.grain.spray.value() / 1000.0 * sr;
@@ -942,6 +999,7 @@ impl Plugin for MultiFxRack {
             let q = p.filter.resonance.smoothed.next();
             let grain_mix = p.grain.mix.smoothed.next();
             let repeat_mix = p.repeat.mix.smoothed.next();
+            let delay_time = p.delay.time.smoothed.next();
             let feedback = p.delay.feedback.smoothed.next();
             let mix = p.delay.mix.smoothed.next();
             let shimmer_decay = p.shimmer.decay.smoothed.next();
@@ -949,56 +1007,71 @@ impl Plugin for MultiFxRack {
             let shimmer_mix = p.shimmer.mix.smoothed.next();
             let out_gain = p.output.smoothed.next();
 
-            let delay_samples =
-                ((p.delay.time.value() / 1000.0 * sr) as usize).clamp(1, delay_len - 1);
-            let read_pos = (self.write_pos + delay_len - delay_samples) % delay_len;
+            let drive_on = self.ramps.drive.next(p.drive.on.value());
+            let clip_on = self.ramps.clip.next(p.clipper.on.value());
+            let filter_on = self.ramps.filter.next(p.filter.on.value());
+            let grain_on = self.ramps.grain.next(p.grain.on.value());
+            let repeat_on = self.ramps.repeat.next(p.repeat.on.value());
+            let delay_on = self.ramps.delay.next(p.delay.on.value());
+            let shimmer_on = self.ramps.shimmer.next(p.shimmer.on.value());
+
+            let delay_samples = (delay_time / 1000.0 * sr).clamp(1.0, (delay_len - 2) as f32);
+            let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
 
             let mut x: fx::Frame = [0.0; 2];
             for (ch, sample) in frame.iter_mut().enumerate() {
                 x[ch] = *sample;
             }
 
+            // Bypassed modules are skipped entirely; while fading they crossfade dry/wet
             for ch in 0..2 {
-                if p.drive.on.value() {
-                    x[ch] = drive(x[ch], drive_gain);
+                if drive_on > 0.0 {
+                    let wet = self.drive_aa[ch].tanh(x[ch] * drive_gain);
+                    x[ch] += (wet - x[ch]) * drive_on;
                 }
-                if p.clipper.on.value() {
-                    x[ch] = fx::clip(x[ch], ceiling);
+                if clip_on > 0.0 {
+                    let wet = self.clip_aa[ch].hard_clip(x[ch], ceiling);
+                    x[ch] += (wet - x[ch]) * clip_on;
                 }
-                if p.filter.on.value() {
-                    x[ch] = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
+                if filter_on > 0.0 {
+                    let wet = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
+                    x[ch] += (wet - x[ch]) * filter_on;
                 }
             }
-            if p.grain.on.value() {
-                self.granulizer.process(
-                    &mut x,
-                    grain_size,
-                    p.grain.density.value(),
-                    grain_spray,
-                    grain_rate,
-                    grain_mix,
-                    sr,
-                );
-            }
-            // Always runs so the slice history is fresh the moment repeat is switched on
+            self.granulizer.process(
+                &mut x,
+                grain_size,
+                p.grain.density.value(),
+                grain_spray,
+                grain_rate,
+                grain_mix * grain_on,
+                sr,
+                grain_on > 0.0,
+            );
             self.repeater
-                .process(&mut x, p.repeat.on.value(), slice, repeat_mix);
+                .process(&mut x, repeat_on > 0.0, slice, repeat_mix * repeat_on);
             for ch in 0..2 {
                 let buf = &mut self.delay_buf[ch];
-                let wet = buf[read_pos];
-                // Write silence while off so re-enabling doesn't replay a stale tail
-                buf[self.write_pos] = if p.delay.on.value() {
-                    x[ch] + wet * feedback
+                if delay_on > 0.0 {
+                    let wet = fx::read_lerp(buf, read_pos);
+                    buf[self.write_pos] = x[ch] + wet * feedback;
+                    x[ch] += (wet - x[ch]) * mix * delay_on;
                 } else {
-                    0.0
-                };
-                if p.delay.on.value() {
-                    x[ch] += (wet - x[ch]) * mix;
+                    // Write silence while off so re-enabling doesn't replay a stale tail
+                    buf[self.write_pos] = 0.0;
                 }
             }
-            if p.shimmer.on.value() {
-                self.shimmer
-                    .process(&mut x, shimmer_decay, shimmer_amount, shimmer_mix);
+            if shimmer_on > 0.0 {
+                self.shimmer.process(
+                    &mut x,
+                    shimmer_decay,
+                    shimmer_amount,
+                    shimmer_mix * shimmer_on,
+                );
+                self.shimmer_dirty = true;
+            } else if self.shimmer_dirty {
+                self.shimmer.reset();
+                self.shimmer_dirty = false;
             }
 
             for (ch, sample) in frame.iter_mut().enumerate() {
@@ -1007,13 +1080,19 @@ impl Plugin for MultiFxRack {
             self.write_pos = (self.write_pos + 1) % delay_len;
         }
 
-        ProcessStatus::Normal
+        // Feedback effects ring on after the input stops, so keep the host from suspending us
+        if p.delay.on.value() || p.shimmer.on.value() {
+            ProcessStatus::KeepAlive
+        } else {
+            ProcessStatus::Normal
+        }
     }
 }
 
 impl ClapPlugin for MultiFxRack {
     const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Drive, filter and delay in series");
+    const CLAP_DESCRIPTION: Option<&'static str> =
+        Some("Drive, clipper, filter, granulizer, beat repeat, delay and shimmer reverb in series");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[
@@ -1022,7 +1101,11 @@ impl ClapPlugin for MultiFxRack {
         ClapFeature::Mono,
         ClapFeature::Distortion,
         ClapFeature::Filter,
+        ClapFeature::Granular,
+        ClapFeature::Glitch,
         ClapFeature::Delay,
+        ClapFeature::Reverb,
+        ClapFeature::PitchShifter,
     ];
 }
 
@@ -1033,6 +1116,7 @@ impl Vst3Plugin for MultiFxRack {
         Vst3SubCategory::Distortion,
         Vst3SubCategory::Filter,
         Vst3SubCategory::Delay,
+        Vst3SubCategory::Reverb,
     ];
 }
 
@@ -1042,14 +1126,6 @@ nih_export_vst3!(MultiFxRack);
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drive_is_bounded_and_silent_at_zero() {
-        assert_eq!(drive(0.0, 60.0), 0.0);
-        assert!([-10.0, -1.0, 0.5, 10.0]
-            .iter()
-            .all(|&x| drive(x, 60.0).abs() <= 1.0));
-    }
 
     #[test]
     fn lowpass_passes_dc_and_blocks_nyquist() {

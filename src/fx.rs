@@ -18,7 +18,7 @@ impl Rng {
     }
 }
 
-fn read_lerp(buf: &[f32], pos: f32) -> f32 {
+pub fn read_lerp(buf: &[f32], pos: f32) -> f32 {
     let i = pos.floor() as usize % buf.len();
     let frac = pos - pos.floor();
     buf[i] + (buf[(i + 1) % buf.len()] - buf[i]) * frac
@@ -32,6 +32,74 @@ fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
 
 pub fn clip(x: f32, ceiling: f32) -> f32 {
     x.clamp(-ceiling, ceiling)
+}
+
+/// Linear 0..1 fade used for click-free module bypass.
+pub struct Ramp {
+    value: f32,
+    step: f32,
+}
+
+impl Ramp {
+    pub fn new(sr: f32, ms: f32) -> Self {
+        Self {
+            value: 0.0,
+            step: 1.0 / (sr * ms / 1000.0).max(1.0),
+        }
+    }
+
+    pub fn next(&mut self, on: bool) -> f32 {
+        self.value = if on {
+            (self.value + self.step).min(1.0)
+        } else {
+            (self.value - self.step).max(0.0)
+        };
+        self.value
+    }
+}
+
+/// First-order antiderivative anti-aliasing (Parker et al., DAFx 2016) for memoryless shapers.
+/// Costs half a sample of delay; runs in f64 because F(x1) - F(x0) cancels badly in f32.
+#[derive(Default, Clone, Copy)]
+pub struct Adaa {
+    x1: f64,
+}
+
+impl Adaa {
+    fn run(&mut self, x: f32, f: impl Fn(f64) -> f64, antiderivative: impl Fn(f64) -> f64) -> f32 {
+        let x = x as f64;
+        let dx = x - self.x1;
+        let y = if dx.abs() < 1e-6 {
+            f(0.5 * (x + self.x1))
+        } else {
+            (antiderivative(x) - antiderivative(self.x1)) / dx
+        };
+        self.x1 = x;
+        y as f32
+    }
+
+    pub fn tanh(&mut self, x: f32) -> f32 {
+        // ln(cosh(v)) written to avoid overflow for large |v|
+        self.run(x, f64::tanh, |v| {
+            let a = v.abs();
+            a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2
+        })
+    }
+
+    pub fn hard_clip(&mut self, x: f32, ceiling: f32) -> f32 {
+        let c = ceiling as f64;
+        self.run(
+            x,
+            |v| v.clamp(-c, c),
+            |v| {
+                if v.abs() <= c {
+                    0.5 * v * v
+                } else {
+                    c * v.abs() - 0.5 * c * c
+                }
+            },
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -75,7 +143,8 @@ impl Granulizer {
     }
 
     /// `size` and `spray` are in samples, `density` in grains per second, `rate` is the playback
-    /// speed (2.0 = +12 semitones).
+    /// speed (2.0 = +12 semitones). Always call it so the history stays fresh; `spawn` gates new
+    /// grains while the module is bypassed.
     #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
@@ -86,6 +155,7 @@ impl Granulizer {
         rate: f32,
         mix: f32,
         sr: f32,
+        spawn: bool,
     ) {
         let n = self.buf[0].len();
         for ch in 0..2 {
@@ -93,8 +163,8 @@ impl Granulizer {
         }
 
         self.until_next -= 1.0;
-        if self.until_next <= 0.0 {
-            self.until_next += sr / density;
+        if spawn && self.until_next <= 0.0 {
+            self.until_next = self.until_next.max(0.0) + sr / density;
             // Start far enough back that a fast grain never overtakes the write head
             let delay = size as f32 * rate.max(1.0) + 2.0 + self.rng.next() * spray;
             if let Some(g) = self.grains.iter_mut().find(|g| !g.active) {
@@ -135,17 +205,22 @@ pub struct Repeater {
     write: usize,
     start: usize,
     pos: usize,
+    slice: usize,
     active: bool,
+    fade: usize,
 }
 
 impl Repeater {
-    pub fn new(len: usize) -> Self {
+    /// `fade` is the loop-boundary crossfade length in samples.
+    pub fn new(len: usize, fade: usize) -> Self {
         Self {
             buf: [vec![0.0; len], vec![0.0; len]],
             write: 0,
             start: 0,
             pos: 0,
+            slice: 0,
             active: false,
+            fade,
         }
     }
 
@@ -154,27 +229,45 @@ impl Repeater {
         self.active = false;
     }
 
-    // shortcut: no crossfade at slice boundaries or on toggle (clicks), and growing the division
-    // mid-repeat loops stale audio; add a short fade and re-arm on division change if it bothers.
+    /// Records one slice plus a `fade`-long tail, then loops it. Each wrap crossfades the tail
+    /// into the head with equal-power curves (the idea from nih-plug's Buffr Glitch), so loops never click.
     pub fn process(&mut self, frame: &mut Frame, on: bool, slice: usize, mix: f32) {
         let n = self.buf[0].len();
-        let slice = slice.clamp(1, n - 1);
-        if on && !self.active {
+        let slice = slice.clamp(self.fade + 1, n - self.fade - 1);
+        let fade = self.fade.min(slice / 2);
+        // Re-capture when the slice length really changes (division switch), not on tempo jitter
+        let resized = slice.abs_diff(self.slice) * 100 > self.slice;
+        if on && (!self.active || resized) {
             self.start = self.write;
             self.pos = 0;
+            self.slice = slice;
         }
         self.active = on;
+        let slice = self.slice;
 
-        // Keep recording until the slice is captured, then freeze the buffer
-        if !self.active || self.pos < slice {
+        if !self.active || self.pos < slice + fade {
             for ch in 0..2 {
                 self.buf[ch][self.write] = frame[ch];
             }
             self.write = (self.write + 1) % n;
         }
         if self.active {
-            let idx = (self.start + self.pos % slice) % n;
-            mix_into(frame, [self.buf[0][idx], self.buf[1][idx]], mix);
+            let at = |ch: usize, offset: usize| self.buf[ch][(self.start + offset) % n];
+            let wet = if self.pos < slice {
+                // First pass is the live signal being captured
+                [at(0, self.pos), at(1, self.pos)]
+            } else {
+                let k = (self.pos - slice) % slice;
+                if k < fade {
+                    let t = (k as f32 + 0.5) / fade as f32;
+                    // sin/cos keeps equal power with finite slope at the ends (sqrt curves step there)
+                    let (g_in, g_out) = ((0.5 * PI * t).sin(), (0.5 * PI * t).cos());
+                    [0, 1].map(|ch| at(ch, k) * g_in + at(ch, slice + k) * g_out)
+                } else {
+                    [at(0, k), at(1, k)]
+                }
+            };
+            mix_into(frame, wet, mix);
             self.pos += 1;
         }
     }
@@ -323,7 +416,7 @@ mod tests {
 
     #[test]
     fn repeater_loops_captured_slice() {
-        let mut r = Repeater::new(1000);
+        let mut r = Repeater::new(1000, 0);
         let out: Vec<f32> = (0..30)
             .map(|i| {
                 let mut f = [i as f32, 0.0];
@@ -338,6 +431,49 @@ mod tests {
     }
 
     #[test]
+    fn repeater_crossfade_keeps_loop_boundary_smooth() {
+        // A 100-sample slice of a sine that does not complete a cycle: a hard loop would jump
+        let mut r = Repeater::new(4000, 32);
+        let input = |i: usize| (i as f32 * 0.013).sin();
+        let mut prev = 0.0;
+        let mut max_step = 0.0f32;
+        for i in 0..1000 {
+            let mut f = [input(i), 0.0];
+            r.process(&mut f, true, 100, 1.0);
+            if i > 0 {
+                max_step = max_step.max((f[0] - prev).abs());
+            }
+            prev = f[0];
+        }
+        assert!(max_step < 0.1, "max step = {max_step}");
+    }
+
+    #[test]
+    fn adaa_tanh_tracks_tanh_and_stays_bounded() {
+        let mut aa = Adaa::default();
+        for i in 1..2000 {
+            let x = (i as f32 * 0.002).sin() * 3.0;
+            let x_mid = ((i as f32 - 0.5) * 0.002).sin() * 3.0;
+            let y = aa.tanh(x);
+            assert!(y.abs() <= 1.0);
+            assert!((y - x_mid.tanh()).abs() < 1e-3, "i = {i}");
+        }
+        let mut aa = Adaa::default();
+        assert!([5.0, -5.0, 0.2, 40.0]
+            .iter()
+            .all(|&x| aa.hard_clip(x, 0.5).abs() <= 0.5 + 1e-6));
+    }
+
+    #[test]
+    fn ramp_reaches_target_in_fade_time() {
+        let mut r = Ramp::new(1000.0, 10.0);
+        let v: Vec<f32> = (0..10).map(|_| r.next(true)).collect();
+        assert_eq!(v[9], 1.0);
+        assert!(v[4] > 0.4 && v[4] < 0.6);
+        assert_eq!((0..10).map(|_| r.next(false)).last(), Some(0.0));
+    }
+
+    #[test]
     fn granulizer_is_silent_on_silence_and_bounded_on_signal() {
         let sr = 48_000.0;
         let mut g = Granulizer::new(96_000);
@@ -347,7 +483,7 @@ mod tests {
             } else {
                 [(i as f32 * 0.05).sin(); 2]
             };
-            g.process(&mut f, 2400, 30.0, 4800.0, 1.5, 1.0, sr);
+            g.process(&mut f, 2400, 30.0, 4800.0, 1.5, 1.0, sr, true);
             if i < 24_000 {
                 assert_eq!(f, [0.0; 2]);
             }
