@@ -4,15 +4,22 @@ use nih_plug_egui::{create_egui_editor, egui, EguiState};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
-const MAX_DELAY_SECONDS: f32 = 2.0;
+mod fx;
 
-/// Serial chain: Drive -> Filter -> Delay -> Output.
+const MAX_DELAY_SECONDS: f32 = 2.0;
+/// History length for the granulizer and beat repeater (covers 1/4 note down to 30 BPM).
+const MAX_HISTORY_SECONDS: f32 = 2.0;
+
+/// Serial chain: Drive -> Clipper -> Filter -> Granulizer -> Beat Repeat -> Delay -> Shimmer -> Output.
 struct MultiFxRack {
     params: Arc<RackParams>,
     sample_rate: f32,
     svf: [Svf; 2],
     delay_buf: [Vec<f32>; 2],
     write_pos: usize,
+    granulizer: fx::Granulizer,
+    repeater: fx::Repeater,
+    shimmer: fx::Shimmer,
 }
 
 #[derive(Params)]
@@ -21,10 +28,18 @@ struct RackParams {
     editor_state: Arc<EguiState>,
     #[nested(group = "Drive")]
     drive: DriveParams,
+    #[nested(group = "Clipper")]
+    clipper: ClipperParams,
     #[nested(group = "Filter")]
     filter: FilterParams,
+    #[nested(group = "Granulizer")]
+    grain: GrainParams,
+    #[nested(group = "Beat Repeat")]
+    repeat: RepeatParams,
     #[nested(group = "Delay")]
     delay: DelayParams,
+    #[nested(group = "Shimmer")]
+    shimmer: ShimmerParams,
     #[id = "out"]
     output: FloatParam,
 }
@@ -59,6 +74,87 @@ struct DelayParams {
     mix: FloatParam,
 }
 
+#[derive(Params)]
+struct ClipperParams {
+    #[id = "clip_on"]
+    on: BoolParam,
+    #[id = "clip_ceil"]
+    ceiling: FloatParam,
+}
+
+#[derive(Params)]
+struct GrainParams {
+    #[id = "grn_on"]
+    on: BoolParam,
+    #[id = "grn_size"]
+    size: FloatParam,
+    #[id = "grn_density"]
+    density: FloatParam,
+    #[id = "grn_spray"]
+    spray: FloatParam,
+    #[id = "grn_pitch"]
+    pitch: FloatParam,
+    #[id = "grn_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Enum, PartialEq, Clone, Copy)]
+enum Division {
+    #[id = "4"]
+    #[name = "1/4"]
+    Quarter,
+    #[id = "8"]
+    #[name = "1/8"]
+    Eighth,
+    #[id = "16"]
+    #[name = "1/16"]
+    Sixteenth,
+    #[id = "32"]
+    #[name = "1/32"]
+    ThirtySecond,
+}
+
+impl Division {
+    fn beats(self) -> f32 {
+        match self {
+            Division::Quarter => 1.0,
+            Division::Eighth => 0.5,
+            Division::Sixteenth => 0.25,
+            Division::ThirtySecond => 0.125,
+        }
+    }
+}
+
+#[derive(Params)]
+struct RepeatParams {
+    #[id = "rpt_on"]
+    on: BoolParam,
+    #[id = "rpt_div"]
+    division: EnumParam<Division>,
+    #[id = "rpt_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct ShimmerParams {
+    #[id = "shm_on"]
+    on: BoolParam,
+    #[id = "shm_decay"]
+    decay: FloatParam,
+    #[id = "shm_amount"]
+    amount: FloatParam,
+    #[id = "shm_mix"]
+    mix: FloatParam,
+}
+
+fn percent_param(name: &str, default: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 1.0 })
+        .with_smoother(SmoothingStyle::Linear(20.0))
+        .with_unit(" %")
+        .with_value_to_string(formatters::v2s_f32_percentage(0))
+        .with_string_to_value(formatters::s2v_f32_percentage())
+}
+
 fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
     FloatParam::new(
         name,
@@ -78,10 +174,14 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(820, 200),
+            editor_state: EguiState::from_size(900, 400),
             drive: DriveParams {
                 on: BoolParam::new("Drive On", true),
                 amount: gain_param("Drive", 0.0, 36.0),
+            },
+            clipper: ClipperParams {
+                on: BoolParam::new("Clipper On", false),
+                ceiling: gain_param("Ceiling", -24.0, 0.0),
             },
             filter: FilterParams {
                 on: BoolParam::new("Filter On", true),
@@ -109,6 +209,36 @@ impl Default for RackParams {
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_value_to_string(formatters::v2s_f32_rounded(2)),
             },
+            grain: GrainParams {
+                on: BoolParam::new("Granulizer On", false),
+                // No smoothers on grain shape: each grain latches its values when it spawns
+                size: FloatParam::new(
+                    "Size",
+                    80.0,
+                    FloatRange::Skewed { min: 10.0, max: 200.0, factor: FloatRange::skew_factor(-1.0) },
+                )
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                density: FloatParam::new(
+                    "Density",
+                    15.0,
+                    FloatRange::Skewed { min: 1.0, max: 60.0, factor: FloatRange::skew_factor(-1.0) },
+                )
+                .with_unit(" /s")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                spray: FloatParam::new("Spray", 100.0, FloatRange::Linear { min: 0.0, max: 1000.0 })
+                    .with_unit(" ms")
+                    .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                pitch: FloatParam::new("Pitch", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 })
+                    .with_step_size(1.0)
+                    .with_unit(" st"),
+                mix: percent_param("Mix", 0.5),
+            },
+            repeat: RepeatParams {
+                on: BoolParam::new("Repeat On", false),
+                division: EnumParam::new("Division", Division::Sixteenth),
+                mix: percent_param("Mix", 1.0),
+            },
             delay: DelayParams {
                 on: BoolParam::new("Delay On", false),
                 // No smoother: smoothing the read position would pitch-shift the tail
@@ -128,11 +258,13 @@ impl Default for RackParams {
                     .with_unit(" %")
                     .with_value_to_string(formatters::v2s_f32_percentage(0))
                     .with_string_to_value(formatters::s2v_f32_percentage()),
-                mix: FloatParam::new("Mix", 0.3, FloatRange::Linear { min: 0.0, max: 1.0 })
-                    .with_smoother(SmoothingStyle::Linear(20.0))
-                    .with_unit(" %")
-                    .with_value_to_string(formatters::v2s_f32_percentage(0))
-                    .with_string_to_value(formatters::s2v_f32_percentage()),
+                mix: percent_param("Mix", 0.3),
+            },
+            shimmer: ShimmerParams {
+                on: BoolParam::new("Shimmer On", false),
+                decay: percent_param("Decay", 0.7),
+                amount: percent_param("Shimmer", 0.5),
+                mix: percent_param("Mix", 0.35),
             },
             output: gain_param("Output", -30.0, 12.0),
         }
@@ -147,6 +279,10 @@ impl Default for MultiFxRack {
             svf: [Svf::default(); 2],
             delay_buf: [Vec::new(), Vec::new()],
             write_pos: 0,
+            // Real sizes come from initialize(); these just keep the struct valid until then
+            granulizer: fx::Granulizer::new(1),
+            repeater: fx::Repeater::new(2),
+            shimmer: fx::Shimmer::new(44_100.0),
         }
     }
 }
@@ -190,7 +326,7 @@ fn card(
 }
 
 /// Rotary knob: vertical drag to change, double-click to reset.
-fn knob(ui: &mut egui::Ui, param: &FloatParam, setter: &ParamSetter, accent: Color32) {
+fn knob<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, accent: Color32) {
     let layout = egui::Layout::top_down(egui::Align::Center);
     ui.allocate_ui_with_layout(egui::vec2(72.0, 100.0), layout, |ui| {
         let (rect, response) =
@@ -314,16 +450,42 @@ impl Plugin for MultiFxRack {
                         card(ui, "DRIVE", orange, Some(&p.drive.on), setter, |ui| {
                             knob(ui, &p.drive.amount, setter, orange);
                         });
+                        let red = Color32::from_rgb(0xff, 0x5a, 0x5f);
+                        card(ui, "CLIPPER", red, Some(&p.clipper.on), setter, |ui| {
+                            knob(ui, &p.clipper.ceiling, setter, red);
+                        });
                         let cyan = Color32::from_rgb(0x3d, 0xd6, 0xff);
                         card(ui, "FILTER", cyan, Some(&p.filter.on), setter, |ui| {
                             knob(ui, &p.filter.cutoff, setter, cyan);
                             knob(ui, &p.filter.resonance, setter, cyan);
+                        });
+                        let yellow = Color32::from_rgb(0xf5, 0xd0, 0x42);
+                        card(ui, "GRANULIZER", yellow, Some(&p.grain.on), setter, |ui| {
+                            knob(ui, &p.grain.size, setter, yellow);
+                            knob(ui, &p.grain.density, setter, yellow);
+                            knob(ui, &p.grain.spray, setter, yellow);
+                            knob(ui, &p.grain.pitch, setter, yellow);
+                            knob(ui, &p.grain.mix, setter, yellow);
+                        });
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal_top(|ui| {
+                        let pink = Color32::from_rgb(0xff, 0x6e, 0xc7);
+                        card(ui, "BEAT REPEAT", pink, Some(&p.repeat.on), setter, |ui| {
+                            knob(ui, &p.repeat.division, setter, pink);
+                            knob(ui, &p.repeat.mix, setter, pink);
                         });
                         let violet = Color32::from_rgb(0xb0, 0x7c, 0xff);
                         card(ui, "DELAY", violet, Some(&p.delay.on), setter, |ui| {
                             knob(ui, &p.delay.time, setter, violet);
                             knob(ui, &p.delay.feedback, setter, violet);
                             knob(ui, &p.delay.mix, setter, violet);
+                        });
+                        let ice = Color32::from_rgb(0xa8, 0xe6, 0xff);
+                        card(ui, "SHIMMER", ice, Some(&p.shimmer.on), setter, |ui| {
+                            knob(ui, &p.shimmer.decay, setter, ice);
+                            knob(ui, &p.shimmer.amount, setter, ice);
+                            knob(ui, &p.shimmer.mix, setter, ice);
                         });
                         let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
                         card(ui, "OUTPUT", green, None, setter, |ui| {
@@ -344,6 +506,10 @@ impl Plugin for MultiFxRack {
         self.sample_rate = buffer_config.sample_rate;
         let len = (self.sample_rate * MAX_DELAY_SECONDS) as usize + 1;
         self.delay_buf = [vec![0.0; len], vec![0.0; len]];
+        let history = (self.sample_rate * MAX_HISTORY_SECONDS) as usize;
+        self.granulizer = fx::Granulizer::new(history);
+        self.repeater = fx::Repeater::new(history);
+        self.shimmer = fx::Shimmer::new(self.sample_rate);
         true
     }
 
@@ -351,45 +517,79 @@ impl Plugin for MultiFxRack {
         self.svf = [Svf::default(); 2];
         self.delay_buf.iter_mut().for_each(|buf| buf.fill(0.0));
         self.write_pos = 0;
+        self.granulizer.reset();
+        self.repeater.reset();
+        self.shimmer.reset();
     }
 
     fn process(
         &mut self,
         buffer: &mut Buffer,
         _aux: &mut AuxiliaryBuffers,
-        _context: &mut impl ProcessContext<Self>,
+        context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let p = &self.params;
         let sr = self.sample_rate;
         let delay_len = self.delay_buf[0].len();
+        let bpm = context.transport().tempo.unwrap_or(120.0) as f32;
+        let slice = (60.0 / bpm * p.repeat.division.value().beats() * sr) as usize;
+        let grain_size = (p.grain.size.value() / 1000.0 * sr) as usize;
+        let grain_spray = p.grain.spray.value() / 1000.0 * sr;
+        let grain_rate = 2f32.powf(p.grain.pitch.value() / 12.0);
 
-        for frame in buffer.iter_samples() {
+        for mut frame in buffer.iter_samples() {
             let drive_gain = p.drive.amount.smoothed.next();
+            let ceiling = p.clipper.ceiling.smoothed.next();
             let cutoff = p.filter.cutoff.smoothed.next();
             let q = p.filter.resonance.smoothed.next();
+            let grain_mix = p.grain.mix.smoothed.next();
+            let repeat_mix = p.repeat.mix.smoothed.next();
             let feedback = p.delay.feedback.smoothed.next();
             let mix = p.delay.mix.smoothed.next();
+            let shimmer_decay = p.shimmer.decay.smoothed.next();
+            let shimmer_amount = p.shimmer.amount.smoothed.next();
+            let shimmer_mix = p.shimmer.mix.smoothed.next();
             let out_gain = p.output.smoothed.next();
 
             let delay_samples = ((p.delay.time.value() / 1000.0 * sr) as usize).clamp(1, delay_len - 1);
             let read_pos = (self.write_pos + delay_len - delay_samples) % delay_len;
 
-            for (ch, sample) in frame.into_iter().enumerate() {
-                let mut x = *sample;
+            let mut x: fx::Frame = [0.0; 2];
+            for (ch, sample) in frame.iter_mut().enumerate() {
+                x[ch] = *sample;
+            }
+
+            for ch in 0..2 {
                 if p.drive.on.value() {
-                    x = drive(x, drive_gain);
+                    x[ch] = drive(x[ch], drive_gain);
+                }
+                if p.clipper.on.value() {
+                    x[ch] = fx::clip(x[ch], ceiling);
                 }
                 if p.filter.on.value() {
-                    x = self.svf[ch].lowpass(x, cutoff, q, sr);
+                    x[ch] = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
                 }
+            }
+            if p.grain.on.value() {
+                self.granulizer.process(&mut x, grain_size, p.grain.density.value(), grain_spray, grain_rate, grain_mix, sr);
+            }
+            // Always runs so the slice history is fresh the moment repeat is switched on
+            self.repeater.process(&mut x, p.repeat.on.value(), slice, repeat_mix);
+            for ch in 0..2 {
                 let buf = &mut self.delay_buf[ch];
                 let wet = buf[read_pos];
                 // Write silence while off so re-enabling doesn't replay a stale tail
-                buf[self.write_pos] = if p.delay.on.value() { x + wet * feedback } else { 0.0 };
+                buf[self.write_pos] = if p.delay.on.value() { x[ch] + wet * feedback } else { 0.0 };
                 if p.delay.on.value() {
-                    x += (wet - x) * mix;
+                    x[ch] += (wet - x[ch]) * mix;
                 }
-                *sample = x * out_gain;
+            }
+            if p.shimmer.on.value() {
+                self.shimmer.process(&mut x, shimmer_decay, shimmer_amount, shimmer_mix);
+            }
+
+            for (ch, sample) in frame.iter_mut().enumerate() {
+                *sample = x[ch] * out_gain;
             }
             self.write_pos = (self.write_pos + 1) % delay_len;
         }
