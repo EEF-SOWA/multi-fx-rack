@@ -1,5 +1,6 @@
 use nih_plug::prelude::*;
-use nih_plug_egui::{create_egui_editor, egui, widgets, EguiState};
+use nih_plug_egui::egui::Color32;
+use nih_plug_egui::{create_egui_editor, egui, EguiState};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
@@ -77,7 +78,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(320, 420),
+            editor_state: EguiState::from_size(820, 200),
             drive: DriveParams {
                 on: BoolParam::new("Drive On", true),
                 amount: gain_param("Drive", 0.0, 36.0),
@@ -150,19 +151,91 @@ impl Default for MultiFxRack {
     }
 }
 
-fn toggle(ui: &mut egui::Ui, param: &BoolParam, setter: &ParamSetter) {
-    let mut on = param.value();
-    if ui.checkbox(&mut on, param.name()).changed() {
-        setter.begin_set_parameter(param);
-        setter.set_parameter(param, on);
-        setter.end_set_parameter(param);
-    }
+const BG: Color32 = Color32::from_rgb(0x15, 0x17, 0x1c);
+const CARD: Color32 = Color32::from_rgb(0x1f, 0x23, 0x2b);
+const TRACK: Color32 = Color32::from_rgb(0x34, 0x39, 0x44);
+const KNOB_BODY: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x39);
+
+/// One rack module: rounded panel with a title, optional bypass toggle, dimmed while bypassed.
+fn card(
+    ui: &mut egui::Ui,
+    title: &str,
+    accent: Color32,
+    on: Option<&BoolParam>,
+    setter: &ParamSetter,
+    add_knobs: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::default()
+        .fill(CARD)
+        .corner_radius(10)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(title).strong().color(accent));
+                if let Some(param) = on {
+                    let mut enabled = param.value();
+                    if ui.checkbox(&mut enabled, "").on_hover_text(param.name()).changed() {
+                        setter.begin_set_parameter(param);
+                        setter.set_parameter(param, enabled);
+                        setter.end_set_parameter(param);
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            if on.is_some_and(|param| !param.value()) {
+                ui.multiply_opacity(0.35);
+            }
+            ui.horizontal(add_knobs);
+        });
 }
 
-fn slider(ui: &mut egui::Ui, param: &FloatParam, setter: &ParamSetter) {
-    ui.horizontal(|ui| {
-        ui.add(widgets::ParamSlider::for_param(param, setter));
-        ui.label(param.name());
+/// Rotary knob: vertical drag to change, double-click to reset.
+fn knob(ui: &mut egui::Ui, param: &FloatParam, setter: &ParamSetter, accent: Color32) {
+    let layout = egui::Layout::top_down(egui::Align::Center);
+    ui.allocate_ui_with_layout(egui::vec2(72.0, 100.0), layout, |ui| {
+        let (rect, response) =
+            ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::click_and_drag());
+
+        if response.drag_started() {
+            setter.begin_set_parameter(param);
+        }
+        if response.dragged() {
+            let normalized =
+                (param.unmodulated_normalized_value() - response.drag_delta().y * 0.005).clamp(0.0, 1.0);
+            setter.set_parameter_normalized(param, normalized);
+        }
+        if response.drag_stopped() {
+            setter.end_set_parameter(param);
+        }
+        if response.double_clicked() {
+            setter.begin_set_parameter(param);
+            setter.set_parameter(param, param.default_plain_value());
+            setter.end_set_parameter(param);
+        }
+
+        // 270° sweep from bottom-left to bottom-right (screen y points down)
+        let (start, sweep) = (0.75 * PI, 1.5 * PI);
+        let center = rect.center();
+        let radius = rect.width() / 2.0 - 3.0;
+        let arc = |to: f32| -> Vec<egui::Pos2> {
+            (0..=32)
+                .map(|i| start + (to - start) * i as f32 / 32.0)
+                .map(|a| center + radius * egui::vec2(a.cos(), a.sin()))
+                .collect()
+        };
+        let angle = start + sweep * param.unmodulated_normalized_value();
+        let painter = ui.painter();
+        painter.add(egui::Shape::line(arc(start + sweep), egui::Stroke::new(4.0_f32, TRACK)));
+        painter.add(egui::Shape::line(arc(angle), egui::Stroke::new(4.0_f32, accent)));
+        painter.circle_filled(center, radius - 7.0, KNOB_BODY);
+        let dir = egui::vec2(angle.cos(), angle.sin());
+        painter.line_segment(
+            [center + dir * (radius - 18.0), center + dir * (radius - 8.0)],
+            egui::Stroke::new(2.5_f32, Color32::WHITE),
+        );
+
+        ui.label(egui::RichText::new(param.name()).small());
+        ui.label(egui::RichText::new(param.to_string()).small().color(Color32::LIGHT_GRAY));
     });
 }
 
@@ -227,24 +300,36 @@ impl Plugin for MultiFxRack {
         create_egui_editor(
             self.params.editor_state.clone(),
             (),
-            |_, _| {},
+            |egui_ctx, _| {
+                let mut visuals = egui::Visuals::dark();
+                visuals.panel_fill = BG;
+                egui_ctx.set_visuals(visuals);
+            },
             move |egui_ctx, setter, _state| {
                 egui::CentralPanel::default().show(egui_ctx, |ui| {
-                    ui.heading("Multi FX Rack");
-                    ui.separator();
-                    toggle(ui, &p.drive.on, setter);
-                    slider(ui, &p.drive.amount, setter);
-                    ui.separator();
-                    toggle(ui, &p.filter.on, setter);
-                    slider(ui, &p.filter.cutoff, setter);
-                    slider(ui, &p.filter.resonance, setter);
-                    ui.separator();
-                    toggle(ui, &p.delay.on, setter);
-                    slider(ui, &p.delay.time, setter);
-                    slider(ui, &p.delay.feedback, setter);
-                    slider(ui, &p.delay.mix, setter);
-                    ui.separator();
-                    slider(ui, &p.output, setter);
+                    ui.heading(egui::RichText::new("MULTI FX RACK").strong());
+                    ui.add_space(8.0);
+                    ui.horizontal_top(|ui| {
+                        let orange = Color32::from_rgb(0xff, 0x8a, 0x3d);
+                        card(ui, "DRIVE", orange, Some(&p.drive.on), setter, |ui| {
+                            knob(ui, &p.drive.amount, setter, orange);
+                        });
+                        let cyan = Color32::from_rgb(0x3d, 0xd6, 0xff);
+                        card(ui, "FILTER", cyan, Some(&p.filter.on), setter, |ui| {
+                            knob(ui, &p.filter.cutoff, setter, cyan);
+                            knob(ui, &p.filter.resonance, setter, cyan);
+                        });
+                        let violet = Color32::from_rgb(0xb0, 0x7c, 0xff);
+                        card(ui, "DELAY", violet, Some(&p.delay.on), setter, |ui| {
+                            knob(ui, &p.delay.time, setter, violet);
+                            knob(ui, &p.delay.feedback, setter, violet);
+                            knob(ui, &p.delay.mix, setter, violet);
+                        });
+                        let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
+                        card(ui, "OUTPUT", green, None, setter, |ui| {
+                            knob(ui, &p.output, setter, green);
+                        });
+                    });
                 });
             },
         )
