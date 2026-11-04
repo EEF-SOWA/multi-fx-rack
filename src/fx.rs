@@ -77,7 +77,16 @@ impl Granulizer {
     /// `size` and `spray` are in samples, `density` in grains per second, `rate` is the playback
     /// speed (2.0 = +12 semitones).
     #[allow(clippy::too_many_arguments)]
-    pub fn process(&mut self, frame: &mut Frame, size: usize, density: f32, spray: f32, rate: f32, mix: f32, sr: f32) {
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        size: usize,
+        density: f32,
+        spray: f32,
+        rate: f32,
+        mix: f32,
+        sr: f32,
+    ) {
         let n = self.buf[0].len();
         for ch in 0..2 {
             self.buf[ch][self.write] = frame[ch];
@@ -131,7 +140,13 @@ pub struct Repeater {
 
 impl Repeater {
     pub fn new(len: usize) -> Self {
-        Self { buf: [vec![0.0; len], vec![0.0; len]], write: 0, start: 0, pos: 0, active: false }
+        Self {
+            buf: [vec![0.0; len], vec![0.0; len]],
+            write: 0,
+            start: 0,
+            pos: 0,
+            active: false,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -240,13 +255,25 @@ impl Shimmer {
         // Freeverb tunings at 44.1 kHz; the right channel is offset for stereo width
         let scaled = |n: usize| ((n as f32 * sr / 44_100.0) as usize).max(1);
         let channel = |spread: usize| ShimmerChannel {
-            combs: [1116, 1188, 1277, 1356]
-                .map(|n| Comb { buf: vec![0.0; scaled(n + spread)], idx: 0, store: 0.0 }),
-            allpasses: [556, 441].map(|n| Allpass { buf: vec![0.0; scaled(n + spread)], idx: 0 }),
-            shifter: PitchShifter { buf: vec![0.0; SHIFT_WINDOW as usize + 2], write: 0, phase: 0.0 },
+            combs: [1116, 1188, 1277, 1356].map(|n| Comb {
+                buf: vec![0.0; scaled(n + spread)],
+                idx: 0,
+                store: 0.0,
+            }),
+            allpasses: [556, 441].map(|n| Allpass {
+                buf: vec![0.0; scaled(n + spread)],
+                idx: 0,
+            }),
+            shifter: PitchShifter {
+                buf: vec![0.0; SHIFT_WINDOW as usize + 2],
+                write: 0,
+                phase: 0.0,
+            },
             feedback: 0.0,
         };
-        Self { channels: [channel(0), channel(23)] }
+        Self {
+            channels: [channel(0), channel(23)],
+        }
     }
 
     pub fn reset(&mut self) {
@@ -268,7 +295,11 @@ impl Shimmer {
         for (ch, c) in self.channels.iter_mut().enumerate() {
             // tanh keeps the pitch-shifted feedback loop bounded at any setting
             let input = 0.1 * (frame[ch] + amount * c.feedback);
-            let mut s: f32 = c.combs.iter_mut().map(|comb| comb.tick(input, comb_feedback, 0.3)).sum();
+            let mut s: f32 = c
+                .combs
+                .iter_mut()
+                .map(|comb| comb.tick(input, comb_feedback, 0.3))
+                .sum();
             for ap in &mut c.allpasses {
                 s = ap.tick(s);
             }
@@ -311,7 +342,11 @@ mod tests {
         let sr = 48_000.0;
         let mut g = Granulizer::new(96_000);
         for i in 0..48_000 {
-            let mut f = if i < 24_000 { [0.0; 2] } else { [(i as f32 * 0.05).sin(); 2] };
+            let mut f = if i < 24_000 {
+                [0.0; 2]
+            } else {
+                [(i as f32 * 0.05).sin(); 2]
+            };
             g.process(&mut f, 2400, 30.0, 4800.0, 1.5, 1.0, sr);
             if i < 24_000 {
                 assert_eq!(f, [0.0; 2]);

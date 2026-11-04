@@ -11,7 +11,7 @@ const MAX_DELAY_SECONDS: f32 = 2.0;
 const MAX_HISTORY_SECONDS: f32 = 2.0;
 
 /// Serial chain: Drive -> Clipper -> Filter -> Granulizer -> Beat Repeat -> Delay -> Shimmer -> Output.
-struct MultiFxRack {
+pub struct MultiFxRack {
     params: Arc<RackParams>,
     sample_rate: f32,
     svf: [Svf; 2],
@@ -23,7 +23,7 @@ struct MultiFxRack {
 }
 
 #[derive(Params)]
-struct RackParams {
+pub struct RackParams {
     #[persist = "editor-state"]
     editor_state: Arc<EguiState>,
     #[nested(group = "Drive")]
@@ -174,7 +174,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(900, 400),
+            editor_state: EguiState::from_size(1120, 440),
             drive: DriveParams {
                 on: BoolParam::new("Drive On", true),
                 amount: gain_param("Drive", 0.0, 36.0),
@@ -215,23 +215,45 @@ impl Default for RackParams {
                 size: FloatParam::new(
                     "Size",
                     80.0,
-                    FloatRange::Skewed { min: 10.0, max: 200.0, factor: FloatRange::skew_factor(-1.0) },
+                    FloatRange::Skewed {
+                        min: 10.0,
+                        max: 200.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
                 )
                 .with_unit(" ms")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 density: FloatParam::new(
                     "Density",
                     15.0,
-                    FloatRange::Skewed { min: 1.0, max: 60.0, factor: FloatRange::skew_factor(-1.0) },
+                    FloatRange::Skewed {
+                        min: 1.0,
+                        max: 60.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
                 )
                 .with_unit(" /s")
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
-                spray: FloatParam::new("Spray", 100.0, FloatRange::Linear { min: 0.0, max: 1000.0 })
-                    .with_unit(" ms")
-                    .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                pitch: FloatParam::new("Pitch", 0.0, FloatRange::Linear { min: -12.0, max: 12.0 })
-                    .with_step_size(1.0)
-                    .with_unit(" st"),
+                spray: FloatParam::new(
+                    "Spray",
+                    100.0,
+                    FloatRange::Linear {
+                        min: 0.0,
+                        max: 1000.0,
+                    },
+                )
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                pitch: FloatParam::new(
+                    "Pitch",
+                    0.0,
+                    FloatRange::Linear {
+                        min: -12.0,
+                        max: 12.0,
+                    },
+                )
+                .with_step_size(1.0)
+                .with_unit(" st"),
                 mix: percent_param("Mix", 0.5),
             },
             repeat: RepeatParams {
@@ -253,11 +275,18 @@ impl Default for RackParams {
                 )
                 .with_unit(" ms")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
-                feedback: FloatParam::new("Feedback", 0.35, FloatRange::Linear { min: 0.0, max: 0.95 })
-                    .with_smoother(SmoothingStyle::Linear(20.0))
-                    .with_unit(" %")
-                    .with_value_to_string(formatters::v2s_f32_percentage(0))
-                    .with_string_to_value(formatters::s2v_f32_percentage()),
+                feedback: FloatParam::new(
+                    "Feedback",
+                    0.35,
+                    FloatRange::Linear {
+                        min: 0.0,
+                        max: 0.95,
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
                 mix: percent_param("Mix", 0.3),
             },
             shimmer: ShimmerParams {
@@ -287,12 +316,260 @@ impl Default for MultiFxRack {
     }
 }
 
-const BG: Color32 = Color32::from_rgb(0x15, 0x17, 0x1c);
-const CARD: Color32 = Color32::from_rgb(0x1f, 0x23, 0x2b);
-const TRACK: Color32 = Color32::from_rgb(0x34, 0x39, 0x44);
-const KNOB_BODY: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x39);
+const SHELL_BG: Color32 = Color32::from_rgb(0x5a, 0x4f, 0xcf);
+const SHELL_DARK: Color32 = Color32::from_rgb(0x3b, 0x2f, 0x8f);
+const SHELL_LIGHT: Color32 = Color32::from_rgb(0x76, 0x6b, 0xe8);
+const BTN_DARK: Color32 = Color32::from_rgb(0x27, 0x22, 0x36);
+const BTN_STROKE: Color32 = Color32::from_rgb(0x16, 0x13, 0x21);
+const BTN_FACE_A: Color32 = Color32::from_rgb(0x36, 0x2f, 0x4a);
+const BTN_FACE_B: Color32 = Color32::from_rgb(0x2f, 0x29, 0x40);
+const POWER_LED_ON: Color32 = Color32::from_rgb(0x3d, 0xf0, 0x5a);
+const POWER_LED_GLOW: Color32 = Color32::from_rgb(0x92, 0xff, 0xa5);
 
-/// One rack module: rounded panel with a title, optional bypass toggle, dimmed while bypassed.
+const BEZEL_BG: Color32 = Color32::from_rgb(0x22, 0x21, 0x2d);
+const BEZEL_BORDER: Color32 = Color32::from_rgb(0x13, 0x12, 0x1a);
+const LCD_BG: Color32 = Color32::from_rgb(0x0e, 0x21, 0x1b);
+const LCD_CARD: Color32 = Color32::from_rgb(0x14, 0x2d, 0x25);
+const LCD_WELL: Color32 = Color32::from_rgb(0x09, 0x18, 0x13);
+const LCD_BORDER: Color32 = Color32::from_rgb(0x24, 0x4d, 0x3f);
+const TRACK: Color32 = Color32::from_rgb(0x1b, 0x3a, 0x30);
+const KNOB_BODY: Color32 = Color32::from_rgb(0x1e, 0x3e, 0x33);
+const KNOB_BORDER: Color32 = Color32::from_rgb(0x2f, 0x63, 0x52);
+const LCD_TEXT: Color32 = Color32::from_rgb(0xc2, 0xec, 0xda);
+const LCD_TEXT_DIM: Color32 = Color32::from_rgb(0x6e, 0x9f, 0x8d);
+
+/// Decorative GBA shell, triggers, D-pad, and buttons.
+fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
+    let shell_rect = bounds.shrink2(egui::vec2(8.0_f32, 6.0_f32));
+
+    // L / R Shoulder Triggers
+    let l_trig = egui::Rect::from_min_max(
+        egui::pos2(shell_rect.left() + 32.0_f32, shell_rect.top() - 3.0_f32),
+        egui::pos2(shell_rect.left() + 130.0_f32, shell_rect.top() + 6.0_f32),
+    );
+    let r_trig = egui::Rect::from_min_max(
+        egui::pos2(shell_rect.right() - 130.0_f32, shell_rect.top() - 3.0_f32),
+        egui::pos2(shell_rect.right() - 32.0_f32, shell_rect.top() + 6.0_f32),
+    );
+    painter.rect_filled(l_trig, 4_u8, Color32::from_rgb(0xc2, 0xc7, 0xd0));
+    painter.rect_stroke(
+        l_trig,
+        4_u8,
+        egui::Stroke::new(2.0_f32, Color32::from_rgb(0x84, 0x8a, 0x94)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_filled(r_trig, 4_u8, Color32::from_rgb(0xc2, 0xc7, 0xd0));
+    painter.rect_stroke(
+        r_trig,
+        4_u8,
+        egui::Stroke::new(2.0_f32, Color32::from_rgb(0x84, 0x8a, 0x94)),
+        egui::StrokeKind::Inside,
+    );
+
+    // Main rounded indigo body
+    painter.rect_filled(shell_rect, 34_u8, SHELL_BG);
+    painter.rect_stroke(
+        shell_rect,
+        34_u8,
+        egui::Stroke::new(3.0_f32, SHELL_DARK),
+        egui::StrokeKind::Inside,
+    );
+    painter.line_segment(
+        [
+            egui::pos2(shell_rect.left() + 45.0_f32, shell_rect.top() + 3.0_f32),
+            egui::pos2(shell_rect.right() - 45.0_f32, shell_rect.top() + 3.0_f32),
+        ],
+        egui::Stroke::new(2.0_f32, SHELL_LIGHT),
+    );
+
+    // Decorative D-Pad (Left side)
+    let dpad_center = egui::pos2(
+        shell_rect.left() + 68.0_f32,
+        shell_rect.center().y - 8.0_f32,
+    );
+    let h_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(58.0_f32, 20.0_f32));
+    let v_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(20.0_f32, 58.0_f32));
+    painter.rect_filled(h_arm, 2_u8, BTN_DARK);
+    painter.rect_filled(v_arm, 2_u8, BTN_DARK);
+    painter.rect_stroke(
+        h_arm,
+        2_u8,
+        egui::Stroke::new(2.0_f32, BTN_STROKE),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        v_arm,
+        2_u8,
+        egui::Stroke::new(2.0_f32, BTN_STROKE),
+        egui::StrokeKind::Inside,
+    );
+    painter.circle_filled(dpad_center, 6.0_f32, BTN_STROKE);
+
+    let arrow_color = Color32::from_rgb(0x49, 0x41, 0x5a);
+    painter.rect_filled(
+        egui::Rect::from_center_size(
+            dpad_center + egui::vec2(0.0_f32, -21.0_f32),
+            egui::vec2(4.0_f32, 4.0_f32),
+        ),
+        0_u8,
+        arrow_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_center_size(
+            dpad_center + egui::vec2(0.0_f32, 21.0_f32),
+            egui::vec2(4.0_f32, 4.0_f32),
+        ),
+        0_u8,
+        arrow_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_center_size(
+            dpad_center + egui::vec2(-21.0_f32, 0.0_f32),
+            egui::vec2(4.0_f32, 4.0_f32),
+        ),
+        0_u8,
+        arrow_color,
+    );
+    painter.rect_filled(
+        egui::Rect::from_center_size(
+            dpad_center + egui::vec2(21.0_f32, 0.0_f32),
+            egui::vec2(4.0_f32, 4.0_f32),
+        ),
+        0_u8,
+        arrow_color,
+    );
+
+    // Decorative A/B buttons (Right side, slanted)
+    let b_center = egui::pos2(
+        shell_rect.right() - 86.0_f32,
+        shell_rect.center().y + 10.0_f32,
+    );
+    let a_center = egui::pos2(
+        shell_rect.right() - 48.0_f32,
+        shell_rect.center().y - 22.0_f32,
+    );
+
+    painter.circle_filled(b_center, 18.0_f32, SHELL_DARK);
+    painter.circle_filled(a_center, 18.0_f32, SHELL_DARK);
+
+    painter.circle_filled(b_center, 15.0_f32, BTN_FACE_B);
+    painter.circle_stroke(b_center, 15.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
+    painter.text(
+        b_center + egui::vec2(0.0_f32, 23.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "B",
+        egui::FontId::monospace(12.0),
+        Color32::from_rgb(0x35, 0x2b, 0x7a),
+    );
+
+    painter.circle_filled(a_center, 15.0_f32, BTN_FACE_A);
+    painter.circle_stroke(a_center, 15.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
+    painter.text(
+        a_center + egui::vec2(0.0_f32, 23.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "A",
+        egui::FontId::monospace(12.0),
+        Color32::from_rgb(0x35, 0x2b, 0x7a),
+    );
+
+    // Speaker grille holes
+    let speaker_origin = egui::pos2(
+        shell_rect.right() - 78.0_f32,
+        shell_rect.bottom() - 65.0_f32,
+    );
+    for row in 0..3 {
+        for col in 0..3 {
+            let hole = speaker_origin + egui::vec2(col as f32 * 8.0_f32, row as f32 * 8.0_f32);
+            painter.circle_filled(hole, 2.0_f32, SHELL_DARK);
+        }
+    }
+
+    // SELECT / START decorative pill buttons
+    let select_rect = egui::Rect::from_center_size(
+        egui::pos2(shell_rect.left() + 70.0_f32, shell_rect.bottom() - 60.0_f32),
+        egui::vec2(22.0_f32, 8.0_f32),
+    );
+    let start_rect = egui::Rect::from_center_size(
+        egui::pos2(shell_rect.left() + 70.0_f32, shell_rect.bottom() - 36.0_f32),
+        egui::vec2(22.0_f32, 8.0_f32),
+    );
+    painter.rect_filled(select_rect, 4_u8, BTN_DARK);
+    painter.rect_stroke(
+        select_rect,
+        4_u8,
+        egui::Stroke::new(1.5_f32, BTN_STROKE),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        select_rect.center() + egui::vec2(0.0_f32, -9.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "SELECT",
+        egui::FontId::monospace(7.0),
+        Color32::from_rgb(0x38, 0x2e, 0x82),
+    );
+
+    painter.rect_filled(start_rect, 4_u8, BTN_DARK);
+    painter.rect_stroke(
+        start_rect,
+        4_u8,
+        egui::Stroke::new(1.5_f32, BTN_STROKE),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        start_rect.center() + egui::vec2(0.0_f32, -9.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "START",
+        egui::FontId::monospace(7.0),
+        Color32::from_rgb(0x38, 0x2e, 0x82),
+    );
+}
+
+/// Screen bezel with power LED and stylized wordmark.
+fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
+    painter.rect_filled(bezel_rect, 14_u8, BEZEL_BG);
+    painter.rect_stroke(
+        bezel_rect,
+        14_u8,
+        egui::Stroke::new(2.5_f32, BEZEL_BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    // Power LED
+    let led_pos = egui::pos2(bezel_rect.left() + 26.0_f32, bezel_rect.top() + 15.0_f32);
+    painter.circle_filled(led_pos, 5.0_f32, Color32::from_rgb(0x13, 0x2c, 0x19));
+    painter.circle_filled(led_pos, 3.5_f32, POWER_LED_ON);
+    painter.circle_filled(
+        led_pos - egui::vec2(1.0_f32, 1.0_f32),
+        1.2_f32,
+        POWER_LED_GLOW,
+    );
+    painter.text(
+        led_pos + egui::vec2(10.0_f32, 0.0_f32),
+        egui::Align2::LEFT_CENTER,
+        "POWER",
+        egui::FontId::monospace(8.0),
+        Color32::from_rgb(0x7e, 0x7e, 0x90),
+    );
+
+    // Wordmark below the screen: MULTI FX ADVANCE
+    let wordmark_y = bezel_rect.bottom() - 14.0_f32;
+    painter.text(
+        egui::pos2(bezel_rect.center().x - 30.0_f32, wordmark_y),
+        egui::Align2::CENTER_CENTER,
+        "MULTI FX",
+        egui::FontId::monospace(11.0),
+        Color32::from_rgb(0xd2, 0xd8, 0xeb),
+    );
+    painter.text(
+        egui::pos2(bezel_rect.center().x + 36.0_f32, wordmark_y),
+        egui::Align2::CENTER_CENTER,
+        "ADVANCE",
+        egui::FontId::monospace(12.0),
+        Color32::from_rgb(0x3e, 0x8f, 0xf7),
+    );
+}
+
+/// One rack module: pixel-art card with 2px border, monospace title, bypass toggle, and dimming.
 fn card(
     ui: &mut egui::Ui,
     title: &str,
@@ -302,42 +579,58 @@ fn card(
     add_knobs: impl FnOnce(&mut egui::Ui),
 ) {
     egui::Frame::default()
-        .fill(CARD)
-        .corner_radius(10)
-        .inner_margin(12)
+        .fill(LCD_CARD)
+        .corner_radius(2_u8)
+        .inner_margin(6.0_f32)
+        .stroke(egui::Stroke::new(2.0_f32, LCD_BORDER))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(title).strong().color(accent));
-                if let Some(param) = on {
-                    let mut enabled = param.value();
-                    if ui.checkbox(&mut enabled, "").on_hover_text(param.name()).changed() {
-                        setter.begin_set_parameter(param);
-                        setter.set_parameter(param, enabled);
-                        setter.end_set_parameter(param);
+            // The frame inherits the row's horizontal layout; stack header above knobs instead
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(title)
+                            .font(egui::FontId::monospace(10.0))
+                            .strong()
+                            .color(accent),
+                    );
+                    if let Some(param) = on {
+                        let mut enabled = param.value();
+                        if ui
+                            .checkbox(&mut enabled, "")
+                            .on_hover_text(param.name())
+                            .changed()
+                        {
+                            setter.begin_set_parameter(param);
+                            setter.set_parameter(param, enabled);
+                            setter.end_set_parameter(param);
+                        }
                     }
+                });
+                ui.add_space(4.0_f32);
+                if on.is_some_and(|param| !param.value()) {
+                    ui.multiply_opacity(0.35_f32);
                 }
+                ui.horizontal(add_knobs);
             });
-            ui.add_space(6.0);
-            if on.is_some_and(|param| !param.value()) {
-                ui.multiply_opacity(0.35);
-            }
-            ui.horizontal(add_knobs);
         });
 }
 
-/// Rotary knob: vertical drag to change, double-click to reset.
+/// Rotary knob: chunky square-ish pixel knob with discrete step pips, vertical drag, double-click reset.
 fn knob<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, accent: Color32) {
     let layout = egui::Layout::top_down(egui::Align::Center);
-    ui.allocate_ui_with_layout(egui::vec2(72.0, 100.0), layout, |ui| {
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::click_and_drag());
+    ui.allocate_ui_with_layout(egui::vec2(52.0_f32, 88.0_f32), layout, |ui| {
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(42.0_f32, 42.0_f32),
+            egui::Sense::click_and_drag(),
+        );
 
         if response.drag_started() {
             setter.begin_set_parameter(param);
         }
         if response.dragged() {
-            let normalized =
-                (param.unmodulated_normalized_value() - response.drag_delta().y * 0.005).clamp(0.0, 1.0);
+            let normalized = (param.unmodulated_normalized_value()
+                - response.drag_delta().y * 0.005_f32)
+                .clamp(0.0_f32, 1.0_f32);
             setter.set_parameter_normalized(param, normalized);
         }
         if response.drag_stopped() {
@@ -349,29 +642,62 @@ fn knob<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, accent: Co
             setter.end_set_parameter(param);
         }
 
-        // 270° sweep from bottom-left to bottom-right (screen y points down)
-        let (start, sweep) = (0.75 * PI, 1.5 * PI);
         let center = rect.center();
-        let radius = rect.width() / 2.0 - 3.0;
-        let arc = |to: f32| -> Vec<egui::Pos2> {
-            (0..=32)
-                .map(|i| start + (to - start) * i as f32 / 32.0)
-                .map(|a| center + radius * egui::vec2(a.cos(), a.sin()))
-                .collect()
-        };
-        let angle = start + sweep * param.unmodulated_normalized_value();
         let painter = ui.painter();
-        painter.add(egui::Shape::line(arc(start + sweep), egui::Stroke::new(4.0_f32, TRACK)));
-        painter.add(egui::Shape::line(arc(angle), egui::Stroke::new(4.0_f32, accent)));
-        painter.circle_filled(center, radius - 7.0, KNOB_BODY);
-        let dir = egui::vec2(angle.cos(), angle.sin());
-        painter.line_segment(
-            [center + dir * (radius - 18.0), center + dir * (radius - 8.0)],
-            egui::Stroke::new(2.5_f32, Color32::WHITE),
+
+        // Recessed knob well with 2px pixel border
+        let well_rect = rect.shrink(2.0_f32);
+        painter.rect_filled(well_rect, 2_u8, LCD_WELL);
+        painter.rect_stroke(
+            well_rect,
+            2_u8,
+            egui::Stroke::new(2.0_f32, LCD_BORDER),
+            egui::StrokeKind::Inside,
         );
 
-        ui.label(egui::RichText::new(param.name()).small());
-        ui.label(egui::RichText::new(param.to_string()).small().color(Color32::LIGHT_GRAY));
+        // 270° sweep pixel-stepped indicator pips
+        let (start, sweep) = (0.75 * PI, 1.5 * PI);
+        let norm = param.unmodulated_normalized_value();
+        let num_pips = 9;
+        for i in 0..num_pips {
+            let t = i as f32 / (num_pips - 1) as f32;
+            let a = start + sweep * t;
+            let pip_pos = center + egui::vec2(a.cos(), a.sin()) * 15.0_f32;
+            let pip_color = if norm >= t - 0.05_f32 { accent } else { TRACK };
+            let pip_rect = egui::Rect::from_center_size(pip_pos, egui::vec2(3.0_f32, 3.0_f32));
+            painter.rect_filled(pip_rect, 0_u8, pip_color);
+        }
+
+        // Chunky square knob body
+        let body_rect = egui::Rect::from_center_size(center, egui::vec2(18.0_f32, 18.0_f32));
+        painter.rect_filled(body_rect, 2_u8, KNOB_BODY);
+        painter.rect_stroke(
+            body_rect,
+            2_u8,
+            egui::Stroke::new(2.0_f32, KNOB_BORDER),
+            egui::StrokeKind::Inside,
+        );
+
+        // Angle pointer
+        let angle = start + sweep * norm;
+        let dir = egui::vec2(angle.cos(), angle.sin());
+        painter.line_segment(
+            [center, center + dir * 7.0_f32],
+            egui::Stroke::new(2.0_f32, accent),
+        );
+        painter.circle_filled(center, 2.0_f32, LCD_TEXT);
+
+        ui.add_space(2.0_f32);
+        ui.label(
+            egui::RichText::new(param.name())
+                .font(egui::FontId::monospace(9.0))
+                .color(LCD_TEXT_DIM),
+        );
+        ui.label(
+            egui::RichText::new(param.to_string())
+                .font(egui::FontId::monospace(9.0))
+                .color(LCD_TEXT),
+        );
     });
 }
 
@@ -438,61 +764,133 @@ impl Plugin for MultiFxRack {
             (),
             |egui_ctx, _| {
                 let mut visuals = egui::Visuals::dark();
-                visuals.panel_fill = BG;
+                visuals.panel_fill = Color32::from_rgb(0x0c, 0x09, 0x17);
+                visuals.override_text_color = Some(LCD_TEXT);
                 egui_ctx.set_visuals(visuals);
             },
             move |egui_ctx, setter, _state| {
-                egui::CentralPanel::default().show(egui_ctx, |ui| {
-                    ui.heading(egui::RichText::new("MULTI FX RACK").strong());
-                    ui.add_space(8.0);
-                    ui.horizontal_top(|ui| {
-                        let orange = Color32::from_rgb(0xff, 0x8a, 0x3d);
-                        card(ui, "DRIVE", orange, Some(&p.drive.on), setter, |ui| {
-                            knob(ui, &p.drive.amount, setter, orange);
-                        });
-                        let red = Color32::from_rgb(0xff, 0x5a, 0x5f);
-                        card(ui, "CLIPPER", red, Some(&p.clipper.on), setter, |ui| {
-                            knob(ui, &p.clipper.ceiling, setter, red);
-                        });
-                        let cyan = Color32::from_rgb(0x3d, 0xd6, 0xff);
-                        card(ui, "FILTER", cyan, Some(&p.filter.on), setter, |ui| {
-                            knob(ui, &p.filter.cutoff, setter, cyan);
-                            knob(ui, &p.filter.resonance, setter, cyan);
-                        });
-                        let yellow = Color32::from_rgb(0xf5, 0xd0, 0x42);
-                        card(ui, "GRANULIZER", yellow, Some(&p.grain.on), setter, |ui| {
-                            knob(ui, &p.grain.size, setter, yellow);
-                            knob(ui, &p.grain.density, setter, yellow);
-                            knob(ui, &p.grain.spray, setter, yellow);
-                            knob(ui, &p.grain.pitch, setter, yellow);
-                            knob(ui, &p.grain.mix, setter, yellow);
-                        });
+                egui::CentralPanel::default()
+                    .frame(
+                        egui::Frame::default()
+                            .fill(Color32::from_rgb(0x0c, 0x09, 0x17))
+                            .inner_margin(0.0_f32),
+                    )
+                    .show(egui_ctx, |ui| {
+                        let full_rect = ui.max_rect();
+                        draw_gba_shell(ui.painter(), full_rect);
+
+                        let bezel_rect = egui::Rect::from_min_max(
+                            full_rect.min + egui::vec2(136.0_f32, 16.0_f32),
+                            full_rect.min
+                                + egui::vec2(
+                                    full_rect.width() - 136.0_f32,
+                                    full_rect.height() - 16.0_f32,
+                                ),
+                        );
+                        draw_screen_bezel(ui.painter(), bezel_rect);
+
+                        let lcd_rect = egui::Rect::from_min_max(
+                            full_rect.min + egui::vec2(146.0_f32, 38.0_f32),
+                            full_rect.min
+                                + egui::vec2(
+                                    full_rect.width() - 146.0_f32,
+                                    full_rect.height() - 46.0_f32,
+                                ),
+                        );
+                        ui.painter().rect_filled(lcd_rect, 4_u8, LCD_BG);
+                        ui.painter().rect_stroke(
+                            lcd_rect,
+                            4_u8,
+                            egui::Stroke::new(2.0_f32, LCD_BORDER),
+                            egui::StrokeKind::Inside,
+                        );
+
+                        ui.allocate_new_ui(
+                            egui::UiBuilder::new().max_rect(lcd_rect.shrink(10.0_f32)),
+                            |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("8-SLOT STEREO FX ENGINE")
+                                            .font(egui::FontId::monospace(10.0))
+                                            .strong()
+                                            .color(LCD_TEXT_DIM),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                egui::RichText::new("BATTERY [||||]")
+                                                    .font(egui::FontId::monospace(9.0))
+                                                    .color(Color32::from_rgb(0x3d, 0xf0, 0x5a)),
+                                            );
+                                        },
+                                    );
+                                });
+                                ui.add_space(6.0_f32);
+                                ui.horizontal_top(|ui| {
+                                    let orange = Color32::from_rgb(0xff, 0x8a, 0x3d);
+                                    card(ui, "DRIVE", orange, Some(&p.drive.on), setter, |ui| {
+                                        knob(ui, &p.drive.amount, setter, orange);
+                                    });
+                                    let red = Color32::from_rgb(0xff, 0x5a, 0x5f);
+                                    card(ui, "CLIPPER", red, Some(&p.clipper.on), setter, |ui| {
+                                        knob(ui, &p.clipper.ceiling, setter, red);
+                                    });
+                                    let cyan = Color32::from_rgb(0x3d, 0xd6, 0xff);
+                                    card(ui, "FILTER", cyan, Some(&p.filter.on), setter, |ui| {
+                                        knob(ui, &p.filter.cutoff, setter, cyan);
+                                        knob(ui, &p.filter.resonance, setter, cyan);
+                                    });
+                                    let yellow = Color32::from_rgb(0xf5, 0xd0, 0x42);
+                                    card(
+                                        ui,
+                                        "GRANULIZER",
+                                        yellow,
+                                        Some(&p.grain.on),
+                                        setter,
+                                        |ui| {
+                                            knob(ui, &p.grain.size, setter, yellow);
+                                            knob(ui, &p.grain.density, setter, yellow);
+                                            knob(ui, &p.grain.spray, setter, yellow);
+                                            knob(ui, &p.grain.pitch, setter, yellow);
+                                            knob(ui, &p.grain.mix, setter, yellow);
+                                        },
+                                    );
+                                });
+                                ui.add_space(8.0_f32);
+                                ui.horizontal_top(|ui| {
+                                    let pink = Color32::from_rgb(0xff, 0x6e, 0xc7);
+                                    card(
+                                        ui,
+                                        "BEAT REPEAT",
+                                        pink,
+                                        Some(&p.repeat.on),
+                                        setter,
+                                        |ui| {
+                                            knob(ui, &p.repeat.division, setter, pink);
+                                            knob(ui, &p.repeat.mix, setter, pink);
+                                        },
+                                    );
+                                    let violet = Color32::from_rgb(0xb0, 0x7c, 0xff);
+                                    card(ui, "DELAY", violet, Some(&p.delay.on), setter, |ui| {
+                                        knob(ui, &p.delay.time, setter, violet);
+                                        knob(ui, &p.delay.feedback, setter, violet);
+                                        knob(ui, &p.delay.mix, setter, violet);
+                                    });
+                                    let ice = Color32::from_rgb(0xa8, 0xe6, 0xff);
+                                    card(ui, "SHIMMER", ice, Some(&p.shimmer.on), setter, |ui| {
+                                        knob(ui, &p.shimmer.decay, setter, ice);
+                                        knob(ui, &p.shimmer.amount, setter, ice);
+                                        knob(ui, &p.shimmer.mix, setter, ice);
+                                    });
+                                    let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
+                                    card(ui, "OUTPUT", green, None, setter, |ui| {
+                                        knob(ui, &p.output, setter, green);
+                                    });
+                                });
+                            },
+                        );
                     });
-                    ui.add_space(8.0);
-                    ui.horizontal_top(|ui| {
-                        let pink = Color32::from_rgb(0xff, 0x6e, 0xc7);
-                        card(ui, "BEAT REPEAT", pink, Some(&p.repeat.on), setter, |ui| {
-                            knob(ui, &p.repeat.division, setter, pink);
-                            knob(ui, &p.repeat.mix, setter, pink);
-                        });
-                        let violet = Color32::from_rgb(0xb0, 0x7c, 0xff);
-                        card(ui, "DELAY", violet, Some(&p.delay.on), setter, |ui| {
-                            knob(ui, &p.delay.time, setter, violet);
-                            knob(ui, &p.delay.feedback, setter, violet);
-                            knob(ui, &p.delay.mix, setter, violet);
-                        });
-                        let ice = Color32::from_rgb(0xa8, 0xe6, 0xff);
-                        card(ui, "SHIMMER", ice, Some(&p.shimmer.on), setter, |ui| {
-                            knob(ui, &p.shimmer.decay, setter, ice);
-                            knob(ui, &p.shimmer.amount, setter, ice);
-                            knob(ui, &p.shimmer.mix, setter, ice);
-                        });
-                        let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
-                        card(ui, "OUTPUT", green, None, setter, |ui| {
-                            knob(ui, &p.output, setter, green);
-                        });
-                    });
-                });
             },
         )
     }
@@ -551,7 +949,8 @@ impl Plugin for MultiFxRack {
             let shimmer_mix = p.shimmer.mix.smoothed.next();
             let out_gain = p.output.smoothed.next();
 
-            let delay_samples = ((p.delay.time.value() / 1000.0 * sr) as usize).clamp(1, delay_len - 1);
+            let delay_samples =
+                ((p.delay.time.value() / 1000.0 * sr) as usize).clamp(1, delay_len - 1);
             let read_pos = (self.write_pos + delay_len - delay_samples) % delay_len;
 
             let mut x: fx::Frame = [0.0; 2];
@@ -571,21 +970,35 @@ impl Plugin for MultiFxRack {
                 }
             }
             if p.grain.on.value() {
-                self.granulizer.process(&mut x, grain_size, p.grain.density.value(), grain_spray, grain_rate, grain_mix, sr);
+                self.granulizer.process(
+                    &mut x,
+                    grain_size,
+                    p.grain.density.value(),
+                    grain_spray,
+                    grain_rate,
+                    grain_mix,
+                    sr,
+                );
             }
             // Always runs so the slice history is fresh the moment repeat is switched on
-            self.repeater.process(&mut x, p.repeat.on.value(), slice, repeat_mix);
+            self.repeater
+                .process(&mut x, p.repeat.on.value(), slice, repeat_mix);
             for ch in 0..2 {
                 let buf = &mut self.delay_buf[ch];
                 let wet = buf[read_pos];
                 // Write silence while off so re-enabling doesn't replay a stale tail
-                buf[self.write_pos] = if p.delay.on.value() { x[ch] + wet * feedback } else { 0.0 };
+                buf[self.write_pos] = if p.delay.on.value() {
+                    x[ch] + wet * feedback
+                } else {
+                    0.0
+                };
                 if p.delay.on.value() {
                     x[ch] += (wet - x[ch]) * mix;
                 }
             }
             if p.shimmer.on.value() {
-                self.shimmer.process(&mut x, shimmer_decay, shimmer_amount, shimmer_mix);
+                self.shimmer
+                    .process(&mut x, shimmer_decay, shimmer_amount, shimmer_mix);
             }
 
             for (ch, sample) in frame.iter_mut().enumerate() {
@@ -633,13 +1046,18 @@ mod tests {
     #[test]
     fn drive_is_bounded_and_silent_at_zero() {
         assert_eq!(drive(0.0, 60.0), 0.0);
-        assert!([-10.0, -1.0, 0.5, 10.0].iter().all(|&x| drive(x, 60.0).abs() <= 1.0));
+        assert!([-10.0, -1.0, 0.5, 10.0]
+            .iter()
+            .all(|&x| drive(x, 60.0).abs() <= 1.0));
     }
 
     #[test]
     fn lowpass_passes_dc_and_blocks_nyquist() {
         let mut svf = Svf::default();
-        let dc = (0..4000).map(|_| svf.lowpass(1.0, 1000.0, 0.707, 48_000.0)).last().unwrap();
+        let dc = (0..4000)
+            .map(|_| svf.lowpass(1.0, 1000.0, 0.707, 48_000.0))
+            .last()
+            .unwrap();
         assert!((dc - 1.0).abs() < 1e-3, "dc = {dc}");
 
         let mut svf = Svf::default();
