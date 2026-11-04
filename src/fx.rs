@@ -62,19 +62,21 @@ impl Ramp {
 /// Costs half a sample of delay; runs in f64 because F(x1) - F(x0) cancels badly in f32.
 #[derive(Default, Clone, Copy)]
 pub struct Adaa {
-    x1: f64,
+    /// None until the first sample, so a biased shaper doesn't start with a step from 0
+    x1: Option<f64>,
 }
 
 impl Adaa {
     fn run(&mut self, x: f32, f: impl Fn(f64) -> f64, antiderivative: impl Fn(f64) -> f64) -> f32 {
         let x = x as f64;
-        let dx = x - self.x1;
+        let x1 = self.x1.unwrap_or(x);
+        let dx = x - x1;
         let y = if dx.abs() < 1e-6 {
-            f(0.5 * (x + self.x1))
+            f(0.5 * (x + x1))
         } else {
-            (antiderivative(x) - antiderivative(self.x1)) / dx
+            (antiderivative(x) - antiderivative(x1)) / dx
         };
-        self.x1 = x;
+        self.x1 = Some(x);
         y as f32
     }
 
@@ -332,9 +334,54 @@ impl PitchShifter {
     }
 }
 
-struct ShimmerChannel {
+/// Freeverb-style comb + allpass network for one channel.
+pub struct ReverbCore {
     combs: [Comb; 4],
     allpasses: [Allpass; 2],
+}
+
+impl ReverbCore {
+    /// Freeverb tunings at 44.1 kHz; `spread` offsets the right channel for stereo width.
+    pub fn new(sr: f32, spread: usize) -> Self {
+        let scaled = |n: usize| ((n as f32 * sr / 44_100.0) as usize).max(1);
+        Self {
+            combs: [1116, 1188, 1277, 1356].map(|n| Comb {
+                buf: vec![0.0; scaled(n + spread)],
+                idx: 0,
+                store: 0.0,
+            }),
+            allpasses: [556, 441].map(|n| Allpass {
+                buf: vec![0.0; scaled(n + spread)],
+                idx: 0,
+            }),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.combs.iter_mut().for_each(|comb| {
+            comb.buf.fill(0.0);
+            comb.store = 0.0;
+        });
+        self.allpasses.iter_mut().for_each(|ap| ap.buf.fill(0.0));
+    }
+
+    /// `decay` 0..1 maps to comb feedback 0.7..0.98.
+    pub fn tick(&mut self, input: f32, decay: f32, damp: f32) -> f32 {
+        let feedback = 0.7 + 0.28 * decay;
+        let mut s: f32 = self
+            .combs
+            .iter_mut()
+            .map(|c| c.tick(input, feedback, damp))
+            .sum();
+        for ap in &mut self.allpasses {
+            s = ap.tick(s);
+        }
+        s
+    }
+}
+
+struct ShimmerChannel {
+    reverb: ReverbCore,
     shifter: PitchShifter,
     feedback: f32,
 }
@@ -345,18 +392,8 @@ pub struct Shimmer {
 
 impl Shimmer {
     pub fn new(sr: f32) -> Self {
-        // Freeverb tunings at 44.1 kHz; the right channel is offset for stereo width
-        let scaled = |n: usize| ((n as f32 * sr / 44_100.0) as usize).max(1);
         let channel = |spread: usize| ShimmerChannel {
-            combs: [1116, 1188, 1277, 1356].map(|n| Comb {
-                buf: vec![0.0; scaled(n + spread)],
-                idx: 0,
-                store: 0.0,
-            }),
-            allpasses: [556, 441].map(|n| Allpass {
-                buf: vec![0.0; scaled(n + spread)],
-                idx: 0,
-            }),
+            reverb: ReverbCore::new(sr, spread),
             shifter: PitchShifter {
                 buf: vec![0.0; SHIFT_WINDOW as usize + 2],
                 write: 0,
@@ -371,11 +408,7 @@ impl Shimmer {
 
     pub fn reset(&mut self) {
         for c in &mut self.channels {
-            c.combs.iter_mut().for_each(|comb| {
-                comb.buf.fill(0.0);
-                comb.store = 0.0;
-            });
-            c.allpasses.iter_mut().for_each(|ap| ap.buf.fill(0.0));
+            c.reverb.reset();
             c.shifter.buf.fill(0.0);
             c.feedback = 0.0;
         }
@@ -383,23 +416,349 @@ impl Shimmer {
 
     /// `decay` and `amount` are 0..1.
     pub fn process(&mut self, frame: &mut Frame, decay: f32, amount: f32, mix: f32) {
-        let comb_feedback = 0.7 + 0.28 * decay;
         let mut wet = [0.0; 2];
         for (ch, c) in self.channels.iter_mut().enumerate() {
             // tanh keeps the pitch-shifted feedback loop bounded at any setting
             let input = 0.1 * (frame[ch] + amount * c.feedback);
-            let mut s: f32 = c
-                .combs
-                .iter_mut()
-                .map(|comb| comb.tick(input, comb_feedback, 0.3))
-                .sum();
-            for ap in &mut c.allpasses {
-                s = ap.tick(s);
-            }
+            let s = c.reverb.tick(input, decay, 0.3);
             c.feedback = c.shifter.tick(s, 2.0).tanh();
             wet[ch] = s;
         }
         mix_into(frame, wet, mix);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Building blocks shared by the newer modules
+// ---------------------------------------------------------------------------------------------
+
+/// One-pole smoothing coefficient for a time constant.
+pub fn time_coef(ms: f32, sr: f32) -> f32 {
+    (-1.0 / (ms * 0.001 * sr).max(1.0)).exp()
+}
+
+/// One-pole lowpass; `coef` from `OnePole::coef(cutoff, sr)`.
+#[derive(Default, Clone, Copy)]
+pub struct OnePole {
+    z: f32,
+}
+
+impl OnePole {
+    pub fn coef(cutoff: f32, sr: f32) -> f32 {
+        (-2.0 * PI * cutoff / sr).exp()
+    }
+
+    pub fn lowpass(&mut self, x: f32, coef: f32) -> f32 {
+        self.z = x + (self.z - x) * coef;
+        self.z
+    }
+
+    pub fn highpass(&mut self, x: f32, coef: f32) -> f32 {
+        x - self.lowpass(x, coef)
+    }
+}
+
+/// Removes the DC offset that asymmetric (biased) shapers produce.
+#[derive(Default, Clone, Copy)]
+pub struct DcBlocker {
+    x1: f32,
+    y1: f32,
+}
+
+impl DcBlocker {
+    pub fn tick(&mut self, x: f32) -> f32 {
+        let y = x - self.x1 + 0.995 * self.y1;
+        self.x1 = x;
+        self.y1 = y;
+        y
+    }
+}
+
+/// RBJ Audio EQ Cookbook biquad (transposed direct form II).
+#[derive(Clone, Copy)]
+pub struct Biquad {
+    b: [f32; 3],
+    a: [f32; 2],
+    z: [f32; 2],
+}
+
+impl Default for Biquad {
+    fn default() -> Self {
+        Self {
+            b: [1.0, 0.0, 0.0],
+            a: [0.0, 0.0],
+            z: [0.0; 2],
+        }
+    }
+}
+
+pub enum BiquadKind {
+    Lowpass,
+    Highpass,
+    Peak(f32),
+    LowShelf(f32),
+    HighShelf(f32),
+}
+
+impl Biquad {
+    /// Recomputes coefficients, keeping the filter state. Gains are in dB.
+    pub fn set(&mut self, kind: BiquadKind, freq: f32, q: f32, sr: f32) {
+        let w = 2.0 * PI * freq.min(sr * 0.49) / sr;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * q);
+        let (b, a) = match kind {
+            BiquadKind::Lowpass => {
+                let b1 = 1.0 - cos;
+                (
+                    [b1 / 2.0, b1, b1 / 2.0],
+                    [1.0 + alpha, -2.0 * cos, 1.0 - alpha],
+                )
+            }
+            BiquadKind::Highpass => {
+                let b1 = 1.0 + cos;
+                (
+                    [b1 / 2.0, -b1, b1 / 2.0],
+                    [1.0 + alpha, -2.0 * cos, 1.0 - alpha],
+                )
+            }
+            BiquadKind::Peak(db) => {
+                let g = 10f32.powf(db / 40.0);
+                (
+                    [1.0 + alpha * g, -2.0 * cos, 1.0 - alpha * g],
+                    [1.0 + alpha / g, -2.0 * cos, 1.0 - alpha / g],
+                )
+            }
+            BiquadKind::LowShelf(db) | BiquadKind::HighShelf(db) => {
+                let g = 10f32.powf(db / 40.0);
+                let k = 2.0 * g.sqrt() * alpha;
+                // High shelf is the low shelf with cos negated and the result mirrored
+                let low = matches!(kind, BiquadKind::LowShelf(_));
+                let c = if low { cos } else { -cos };
+                let (gp, gm) = (g + 1.0, g - 1.0);
+                let b = [
+                    g * (gp - gm * c + k),
+                    2.0 * g * (gm - gp * c),
+                    g * (gp - gm * c - k),
+                ];
+                let a = [gp + gm * c + k, -2.0 * (gm + gp * c), gp + gm * c - k];
+                if low {
+                    (b, a)
+                } else {
+                    ([b[0], -b[1], b[2]], [a[0], -a[1], a[2]])
+                }
+            }
+        };
+        self.b = b.map(|v| v / a[0]);
+        self.a = [a[1] / a[0], a[2] / a[0]];
+    }
+
+    pub fn tick(&mut self, x: f32) -> f32 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
+/// Fractional-delay ring buffer for one channel.
+pub struct DelayLine {
+    buf: Vec<f32>,
+    write: usize,
+}
+
+impl DelayLine {
+    pub fn new(len: usize) -> Self {
+        Self {
+            buf: vec![0.0; len.max(4)],
+            write: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.buf.fill(0.0);
+    }
+
+    /// Reads `delay` samples behind the next write position.
+    pub fn read(&self, delay: f32) -> f32 {
+        let n = self.buf.len() as f32;
+        read_lerp(
+            &self.buf,
+            (self.write as f32 - delay.clamp(1.0, n - 2.0)).rem_euclid(n),
+        )
+    }
+
+    pub fn write(&mut self, x: f32) {
+        self.buf[self.write] = x;
+        self.write = (self.write + 1) % self.buf.len();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Doubler: two slowly detuned short delays, one per side, added to the dry signal
+// ---------------------------------------------------------------------------------------------
+
+pub struct Doubler {
+    lines: [DelayLine; 2],
+    phase: [f32; 2],
+}
+
+impl Doubler {
+    pub fn new(sr: f32) -> Self {
+        let len = (sr * 0.06) as usize;
+        Self {
+            lines: [DelayLine::new(len), DelayLine::new(len)],
+            phase: [0.0, 0.25],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::reset);
+    }
+
+    /// `time` and `depth` in ms, `width` 0 (mono) ..1 (hard left/right).
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        time: f32,
+        depth: f32,
+        width: f32,
+        mix: f32,
+        sr: f32,
+    ) {
+        let mono = 0.5 * (frame[0] + frame[1]);
+        // Different LFO rates per voice so the two copies never move in lockstep
+        let rates = [0.31, 0.43];
+        let mut voices = [0.0; 2];
+        for v in 0..2 {
+            self.phase[v] = (self.phase[v] + rates[v] / sr) % 1.0;
+            let ms = time * [1.0, 1.17][v] + depth * (2.0 * PI * self.phase[v]).sin();
+            voices[v] = self.lines[v].read(ms * 0.001 * sr);
+            self.lines[v].write(mono);
+        }
+        let (near, far) = (0.5 + 0.5 * width, 0.5 - 0.5 * width);
+        let wet = [
+            voices[0] * near + voices[1] * far,
+            voices[1] * near + voices[0] * far,
+        ];
+        for ch in 0..2 {
+            frame[ch] += wet[ch] * mix * 0.7;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slap delay: one short, darkened echo with a little feedback
+// ---------------------------------------------------------------------------------------------
+
+pub struct Slap {
+    lines: [DelayLine; 2],
+    tone: [OnePole; 2],
+    low_cut: [OnePole; 2],
+}
+
+impl Slap {
+    pub fn new(sr: f32) -> Self {
+        let len = (sr * 0.25) as usize;
+        Self {
+            lines: [DelayLine::new(len), DelayLine::new(len)],
+            tone: [OnePole::default(); 2],
+            low_cut: [OnePole::default(); 2],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::reset);
+        self.tone = [OnePole::default(); 2];
+        self.low_cut = [OnePole::default(); 2];
+    }
+
+    /// `time` in ms, `tone` is the echo's lowpass cutoff in Hz.
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        time: f32,
+        feedback: f32,
+        tone: f32,
+        mix: f32,
+        sr: f32,
+    ) {
+        let (lp, hp) = (OnePole::coef(tone, sr), OnePole::coef(150.0, sr));
+        for ch in 0..2 {
+            let echo = self.lines[ch].read(time * 0.001 * sr);
+            let echo = self.low_cut[ch].highpass(self.tone[ch].lowpass(echo, lp), hp);
+            self.lines[ch].write(frame[ch] + echo * feedback);
+            frame[ch] += echo * mix;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gated reverb: big reverb chopped by a gate keyed from the dry input (the 80s drum sound)
+// ---------------------------------------------------------------------------------------------
+
+pub struct GatedReverb {
+    reverb: [ReverbCore; 2],
+    env: f32,
+    hold_left: usize,
+    gate: f32,
+}
+
+impl GatedReverb {
+    pub fn new(sr: f32) -> Self {
+        Self {
+            reverb: [ReverbCore::new(sr, 0), ReverbCore::new(sr, 23)],
+            env: 0.0,
+            hold_left: 0,
+            gate: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.reverb.iter_mut().for_each(ReverbCore::reset);
+        self.env = 0.0;
+        self.hold_left = 0;
+        self.gate = 0.0;
+    }
+
+    /// `threshold` is linear gain, `hold` in samples.
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        size: f32,
+        threshold: f32,
+        hold: usize,
+        mix: f32,
+        sr: f32,
+    ) {
+        let level = frame[0].abs().max(frame[1].abs());
+        let env_coef = if level > self.env {
+            time_coef(0.5, sr)
+        } else {
+            time_coef(40.0, sr)
+        };
+        self.env = level + (self.env - level) * env_coef;
+        if self.env > threshold {
+            self.hold_left = hold;
+        } else {
+            self.hold_left = self.hold_left.saturating_sub(1);
+        }
+        // Fast open, quick but click-free close: the abrupt cutoff is the effect
+        let open = self.hold_left > 0;
+        let gate_coef = if open {
+            time_coef(1.0, sr)
+        } else {
+            time_coef(12.0, sr)
+        };
+        let target = if open { 1.0 } else { 0.0 };
+        self.gate = target + (self.gate - target) * gate_coef;
+
+        let mut wet = [0.0; 2];
+        for ch in 0..2 {
+            wet[ch] = self.reverb[ch].tick(frame[ch] * 0.1, size, 0.2) * self.gate;
+        }
+        for ch in 0..2 {
+            frame[ch] += wet[ch] * mix;
+        }
     }
 }
 
@@ -456,7 +815,9 @@ mod tests {
             let x_mid = ((i as f32 - 0.5) * 0.002).sin() * 3.0;
             let y = aa.tanh(x);
             assert!(y.abs() <= 1.0);
-            assert!((y - x_mid.tanh()).abs() < 1e-3, "i = {i}");
+            // The first sample has no previous input, so it's plain tanh(x)
+            let expected = if i == 1 { x.tanh() } else { x_mid.tanh() };
+            assert!((y - expected).abs() < 1e-3, "i = {i}");
         }
         let mut aa = Adaa::default();
         assert!([5.0, -5.0, 0.2, 40.0]
@@ -471,6 +832,62 @@ mod tests {
         assert_eq!(v[9], 1.0);
         assert!(v[4] > 0.4 && v[4] < 0.6);
         assert_eq!((0..10).map(|_| r.next(false)).last(), Some(0.0));
+    }
+
+    #[test]
+    fn biquad_shapes_have_expected_dc_and_nyquist_gain() {
+        let sr = 48_000.0;
+        // DC gain of a filter = settled response to a constant input
+        let settle = |mut f: Biquad, x: f32| (0..20_000).map(|_| f.tick(x)).last().unwrap();
+        let nyquist = |mut f: Biquad| {
+            (0..20_000)
+                .map(|i| f.tick(if i % 2 == 0 { 1.0 } else { -1.0 }))
+                .skip(19_000)
+                .fold(0.0f32, |m, y| m.max(y.abs()))
+        };
+        let make = |kind, freq| {
+            let mut f = Biquad::default();
+            f.set(kind, freq, 0.707, sr);
+            f
+        };
+        assert!((settle(make(BiquadKind::Lowpass, 1000.0), 1.0) - 1.0).abs() < 1e-3);
+        assert!(nyquist(make(BiquadKind::Lowpass, 1000.0)) < 1e-3);
+        assert!(settle(make(BiquadKind::Highpass, 1000.0), 1.0).abs() < 1e-3);
+        let low_shelf_dc = settle(make(BiquadKind::LowShelf(12.0), 200.0), 1.0);
+        assert!(
+            (low_shelf_dc - 10f32.powf(12.0 / 20.0)).abs() < 0.02,
+            "{low_shelf_dc}"
+        );
+        let high_shelf_ny = nyquist(make(BiquadKind::HighShelf(-12.0), 3000.0));
+        assert!(
+            (high_shelf_ny - 10f32.powf(-12.0 / 20.0)).abs() < 0.02,
+            "{high_shelf_ny}"
+        );
+        assert!((settle(make(BiquadKind::HighShelf(-12.0), 3000.0), 1.0) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn gated_reverb_closes_after_hold() {
+        let sr = 48_000.0;
+        let mut g = GatedReverb::new(sr);
+        let hold = 4_800;
+        let (mut held_peak, mut tail_peak) = (0.0f32, 0.0f32);
+        for i in 0..48_000 {
+            let mut f = [if i < 2_400 { 0.8 } else { 0.0 }; 2];
+            g.process(&mut f, 1.0, 0.05, hold, 1.0, sr);
+            // Input stops at 2400; the envelope needs ~110 ms to fall below threshold, then hold
+            if (2_400..2_400 + hold).contains(&i) {
+                held_peak = held_peak.max(f[0].abs());
+            }
+            if i > 24_000 {
+                tail_peak = tail_peak.max(f[0].abs());
+            }
+        }
+        assert!(
+            held_peak > 0.05,
+            "reverb should ring while the gate is held: {held_peak}"
+        );
+        assert!(tail_peak < 1e-3, "tail peak = {tail_peak}");
     }
 
     #[test]

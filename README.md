@@ -1,6 +1,7 @@
 # Multi FX Rack
 
-nih-plug (Rust) multi-effect: Drive → Clipper → Filter → Granulizer → Beat Repeat → Delay → Shimmer → Output.
+nih-plug (Rust) 16-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
+Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Output.
 CLAP / VST3 / standalone, GBA-style egui GUI.
 
 ## Build
@@ -29,7 +30,7 @@ state handling, not this plugin.
 
 ## DSP notes
 
-- Drive and Clipper use first-order ADAA (antiderivative anti-aliasing) instead of naive shaping.
+- Drive, Clipper, Tube, Dual Triode, Amp and Tape shapers use first-order ADAA (antiderivative anti-aliasing) instead of naive shaping.
 - Every module bypass crossfades over 10 ms; Beat Repeat loops crossfade over 4 ms (sin/cos).
 - Delay time is smoothed and read with linear interpolation (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.

@@ -4,6 +4,7 @@ use nih_plug_egui::{create_egui_editor, egui, EguiState};
 use std::f32::consts::PI;
 use std::sync::Arc;
 
+mod color;
 mod fx;
 
 const MAX_DELAY_SECONDS: f32 = 2.0;
@@ -12,7 +13,8 @@ const MAX_HISTORY_SECONDS: f32 = 2.0;
 const BYPASS_FADE_MS: f32 = 10.0;
 const REPEAT_FADE_MS: f32 = 4.0;
 
-/// Serial chain: Drive -> Clipper -> Filter -> Granulizer -> Beat Repeat -> Delay -> Shimmer -> Output.
+/// Serial chain: Amp -> Tube -> Dual Triode -> Drive -> Comp -> Tape -> Clipper -> Filter ->
+/// Granulizer -> Beat Repeat -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer -> Output.
 pub struct MultiFxRack {
     params: Arc<RackParams>,
     sample_rate: f32,
@@ -24,6 +26,14 @@ pub struct MultiFxRack {
     shimmer: fx::Shimmer,
     drive_aa: [fx::Adaa; 2],
     clip_aa: [fx::Adaa; 2],
+    amp: color::Amp,
+    tube: color::Tube,
+    triode: color::DualTriode,
+    comp: color::Compressor,
+    tape: color::Tape,
+    doubler: fx::Doubler,
+    slap: fx::Slap,
+    gated: fx::GatedReverb,
     ramps: Ramps,
     /// Shimmer state is cleared once after its bypass fade ends, so re-enabling starts clean
     shimmer_dirty: bool,
@@ -31,6 +41,14 @@ pub struct MultiFxRack {
 
 /// One bypass fade per module.
 struct Ramps {
+    amp: fx::Ramp,
+    tube: fx::Ramp,
+    triode: fx::Ramp,
+    comp: fx::Ramp,
+    tape: fx::Ramp,
+    doubler: fx::Ramp,
+    slap: fx::Ramp,
+    gated: fx::Ramp,
     drive: fx::Ramp,
     clip: fx::Ramp,
     filter: fx::Ramp,
@@ -44,6 +62,14 @@ impl Ramps {
     fn new(sr: f32) -> Self {
         let r = || fx::Ramp::new(sr, BYPASS_FADE_MS);
         Self {
+            amp: r(),
+            tube: r(),
+            triode: r(),
+            comp: r(),
+            tape: r(),
+            doubler: r(),
+            slap: r(),
+            gated: r(),
             drive: r(),
             clip: r(),
             filter: r(),
@@ -59,8 +85,18 @@ impl Ramps {
 pub struct RackParams {
     #[persist = "editor-state-v2"]
     editor_state: Arc<EguiState>,
+    #[nested(group = "Amp")]
+    amp: AmpParams,
+    #[nested(group = "Tube")]
+    tube: TubeParams,
+    #[nested(group = "Dual Triode")]
+    triode: TriodeParams,
     #[nested(group = "Drive")]
     drive: DriveParams,
+    #[nested(group = "Compressor")]
+    comp: CompParams,
+    #[nested(group = "Tape")]
+    tape: TapeParams,
     #[nested(group = "Clipper")]
     clipper: ClipperParams,
     #[nested(group = "Filter")]
@@ -69,8 +105,14 @@ pub struct RackParams {
     grain: GrainParams,
     #[nested(group = "Beat Repeat")]
     repeat: RepeatParams,
+    #[nested(group = "Doubler")]
+    doubler: DoublerParams,
+    #[nested(group = "Slap Delay")]
+    slap: SlapParams,
     #[nested(group = "Delay")]
     delay: DelayParams,
+    #[nested(group = "Gated Reverb")]
+    gated: GatedParams,
     #[nested(group = "Shimmer")]
     shimmer: ShimmerParams,
     #[id = "out"]
@@ -180,6 +222,156 @@ struct ShimmerParams {
     mix: FloatParam,
 }
 
+#[derive(Params)]
+struct AmpParams {
+    #[id = "amp_on"]
+    on: BoolParam,
+    #[id = "amp_gain"]
+    gain: FloatParam,
+    #[id = "amp_bass"]
+    bass: FloatParam,
+    #[id = "amp_mid"]
+    mid: FloatParam,
+    #[id = "amp_treble"]
+    treble: FloatParam,
+    #[id = "amp_level"]
+    level: FloatParam,
+}
+
+#[derive(Params)]
+struct TubeParams {
+    #[id = "tube_on"]
+    on: BoolParam,
+    #[id = "tube_drive"]
+    drive: FloatParam,
+    #[id = "tube_bias"]
+    bias: FloatParam,
+    #[id = "tube_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct TriodeParams {
+    #[id = "tri_on"]
+    on: BoolParam,
+    #[id = "tri_drive"]
+    drive: FloatParam,
+    #[id = "tri_bias"]
+    bias: FloatParam,
+    #[id = "tri_tone"]
+    tone: FloatParam,
+}
+
+#[derive(Params)]
+struct CompParams {
+    #[id = "comp_on"]
+    on: BoolParam,
+    #[id = "comp_thr"]
+    threshold: FloatParam,
+    #[id = "comp_ratio"]
+    ratio: FloatParam,
+    #[id = "comp_atk"]
+    attack: FloatParam,
+    #[id = "comp_rel"]
+    release: FloatParam,
+    #[id = "comp_makeup"]
+    makeup: FloatParam,
+}
+
+#[derive(Params)]
+struct TapeParams {
+    #[id = "tape_on"]
+    on: BoolParam,
+    #[id = "tape_drive"]
+    drive: FloatParam,
+    #[id = "tape_squash"]
+    squash: FloatParam,
+    #[id = "tape_age"]
+    age: FloatParam,
+    #[id = "tape_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct DoublerParams {
+    #[id = "dbl_on"]
+    on: BoolParam,
+    #[id = "dbl_time"]
+    time: FloatParam,
+    #[id = "dbl_depth"]
+    depth: FloatParam,
+    #[id = "dbl_width"]
+    width: FloatParam,
+    #[id = "dbl_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct SlapParams {
+    #[id = "slap_on"]
+    on: BoolParam,
+    #[id = "slap_time"]
+    time: FloatParam,
+    #[id = "slap_fb"]
+    feedback: FloatParam,
+    #[id = "slap_tone"]
+    tone: FloatParam,
+    #[id = "slap_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct GatedParams {
+    #[id = "gate_on"]
+    on: BoolParam,
+    #[id = "gate_size"]
+    size: FloatParam,
+    #[id = "gate_thr"]
+    threshold: FloatParam,
+    #[id = "gate_hold"]
+    hold: FloatParam,
+    #[id = "gate_mix"]
+    mix: FloatParam,
+}
+
+/// Plain-dB parameter (for thresholds and tone EQ, where the dB value itself is used).
+fn db_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(name, default, FloatRange::Linear { min, max })
+        .with_smoother(SmoothingStyle::Linear(20.0))
+        .with_unit(" dB")
+        .with_value_to_string(formatters::v2s_f32_rounded(1))
+}
+
+fn ms_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(
+        name,
+        default,
+        FloatRange::Skewed {
+            min,
+            max,
+            factor: FloatRange::skew_factor(-1.0),
+        },
+    )
+    .with_smoother(SmoothingStyle::Linear(50.0))
+    .with_unit(" ms")
+    .with_value_to_string(formatters::v2s_f32_rounded(1))
+}
+
+fn hz_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
+    FloatParam::new(
+        name,
+        default,
+        FloatRange::Skewed {
+            min,
+            max,
+            factor: FloatRange::skew_factor(-1.0),
+        },
+    )
+    .with_smoother(SmoothingStyle::Logarithmic(20.0))
+    .with_value_to_string(formatters::v2s_f32_hz_then_khz(1))
+    .with_string_to_value(formatters::s2v_f32_hz_then_khz())
+}
+
 fn percent_param(name: &str, default: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Linear { min: 0.0, max: 1.0 })
         .with_smoother(SmoothingStyle::Linear(20.0))
@@ -207,7 +399,85 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(1120, 440),
+            editor_state: EguiState::from_size(1260, 640),
+            amp: AmpParams {
+                on: BoolParam::new("Amp On", false),
+                gain: db_param("Gain", 18.0, 0.0, 40.0),
+                bass: db_param("Bass", 0.0, -12.0, 12.0),
+                mid: db_param("Mid", 0.0, -12.0, 12.0),
+                treble: db_param("Treble", 0.0, -12.0, 12.0),
+                level: gain_param("Level", -30.0, 12.0),
+            },
+            tube: TubeParams {
+                on: BoolParam::new("Tube On", false),
+                drive: db_param("Drive", 6.0, 0.0, 24.0),
+                bias: FloatParam::new("Bias", 0.25, FloatRange::Linear { min: 0.0, max: 0.6 })
+                    .with_smoother(SmoothingStyle::Linear(20.0))
+                    .with_value_to_string(formatters::v2s_f32_rounded(2)),
+                mix: percent_param("Mix", 1.0),
+            },
+            triode: TriodeParams {
+                on: BoolParam::new("Dual Triode On", false),
+                drive: db_param("Drive", 12.0, 0.0, 30.0),
+                bias: FloatParam::new("Bias", 0.3, FloatRange::Linear { min: 0.0, max: 0.6 })
+                    .with_smoother(SmoothingStyle::Linear(20.0))
+                    .with_value_to_string(formatters::v2s_f32_rounded(2)),
+                tone: hz_param("Tone", 6000.0, 1000.0, 12_000.0),
+            },
+            comp: CompParams {
+                on: BoolParam::new("Comp On", false),
+                threshold: db_param("Threshold", -18.0, -60.0, 0.0),
+                ratio: FloatParam::new(
+                    "Ratio",
+                    4.0,
+                    FloatRange::Skewed {
+                        min: 1.0,
+                        max: 20.0,
+                        factor: FloatRange::skew_factor(-1.5),
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                attack: ms_param("Attack", 10.0, 0.1, 100.0),
+                release: ms_param("Release", 120.0, 10.0, 1000.0),
+                makeup: db_param("Makeup", 0.0, 0.0, 24.0),
+            },
+            tape: TapeParams {
+                on: BoolParam::new("Tape On", false),
+                drive: db_param("Drive", 6.0, 0.0, 24.0),
+                squash: percent_param("Squash", 0.4),
+                age: percent_param("Age", 0.3),
+                mix: percent_param("Mix", 1.0),
+            },
+            doubler: DoublerParams {
+                on: BoolParam::new("Doubler On", false),
+                time: ms_param("Time", 18.0, 5.0, 40.0),
+                depth: ms_param("Depth", 1.5, 0.1, 5.0),
+                width: percent_param("Width", 1.0),
+                mix: percent_param("Mix", 0.5),
+            },
+            slap: SlapParams {
+                on: BoolParam::new("Slap On", false),
+                time: ms_param("Time", 110.0, 40.0, 200.0),
+                feedback: FloatParam::new(
+                    "Feedback",
+                    0.15,
+                    FloatRange::Linear { min: 0.0, max: 0.6 },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+                tone: hz_param("Tone", 4000.0, 1000.0, 12_000.0),
+                mix: percent_param("Mix", 0.35),
+            },
+            gated: GatedParams {
+                on: BoolParam::new("Gated Reverb On", false),
+                size: percent_param("Size", 0.9),
+                threshold: db_param("Threshold", -30.0, -60.0, 0.0),
+                hold: ms_param("Hold", 250.0, 50.0, 800.0),
+                mix: percent_param("Mix", 0.5),
+            },
             drive: DriveParams {
                 on: BoolParam::new("Drive On", true),
                 amount: gain_param("Drive", 0.0, 36.0),
@@ -350,6 +620,14 @@ impl Default for MultiFxRack {
             shimmer: fx::Shimmer::new(44_100.0),
             drive_aa: [fx::Adaa::default(); 2],
             clip_aa: [fx::Adaa::default(); 2],
+            amp: color::Amp::default(),
+            tube: color::Tube::default(),
+            triode: color::DualTriode::default(),
+            comp: color::Compressor::default(),
+            tape: color::Tape::default(),
+            doubler: fx::Doubler::new(44_100.0),
+            slap: fx::Slap::new(44_100.0),
+            gated: fx::GatedReverb::new(44_100.0),
             ramps: Ramps::new(44_100.0),
             shimmer_dirty: false,
         }
@@ -857,7 +1135,7 @@ impl Plugin for MultiFxRack {
                             |ui| {
                                 ui.horizontal(|ui| {
                                     ui.label(
-                                        egui::RichText::new("8-SLOT STEREO FX ENGINE")
+                                        egui::RichText::new("16-SLOT STEREO FX ENGINE")
                                             .font(egui::FontId::monospace(10.0))
                                             .strong()
                                             .color(LCD_TEXT_DIM),
@@ -875,9 +1153,53 @@ impl Plugin for MultiFxRack {
                                 });
                                 ui.add_space(6.0_f32);
                                 ui.horizontal_top(|ui| {
+                                    let amber = Color32::from_rgb(0xff, 0xb3, 0x47);
+                                    card(ui, "AMP", amber, Some(&p.amp.on), setter, |ui| {
+                                        knob(ui, &p.amp.gain, setter, amber);
+                                        knob(ui, &p.amp.bass, setter, amber);
+                                        knob(ui, &p.amp.mid, setter, amber);
+                                        knob(ui, &p.amp.treble, setter, amber);
+                                        knob(ui, &p.amp.level, setter, amber);
+                                    });
+                                    let glow = Color32::from_rgb(0xff, 0x9e, 0x6b);
+                                    card(ui, "TUBE", glow, Some(&p.tube.on), setter, |ui| {
+                                        knob(ui, &p.tube.drive, setter, glow);
+                                        knob(ui, &p.tube.bias, setter, glow);
+                                        knob(ui, &p.tube.mix, setter, glow);
+                                    });
+                                    card(
+                                        ui,
+                                        "DUAL TRIODE",
+                                        glow,
+                                        Some(&p.triode.on),
+                                        setter,
+                                        |ui| {
+                                            knob(ui, &p.triode.drive, setter, glow);
+                                            knob(ui, &p.triode.bias, setter, glow);
+                                            knob(ui, &p.triode.tone, setter, glow);
+                                        },
+                                    );
                                     let orange = Color32::from_rgb(0xff, 0x8a, 0x3d);
                                     card(ui, "DRIVE", orange, Some(&p.drive.on), setter, |ui| {
                                         knob(ui, &p.drive.amount, setter, orange);
+                                    });
+                                });
+                                ui.add_space(6.0_f32);
+                                ui.horizontal_top(|ui| {
+                                    let lime = Color32::from_rgb(0xb8, 0xf0, 0x5a);
+                                    card(ui, "COMP", lime, Some(&p.comp.on), setter, |ui| {
+                                        knob(ui, &p.comp.threshold, setter, lime);
+                                        knob(ui, &p.comp.ratio, setter, lime);
+                                        knob(ui, &p.comp.attack, setter, lime);
+                                        knob(ui, &p.comp.release, setter, lime);
+                                        knob(ui, &p.comp.makeup, setter, lime);
+                                    });
+                                    let brown = Color32::from_rgb(0xd9, 0xa0, 0x6a);
+                                    card(ui, "TAPE", brown, Some(&p.tape.on), setter, |ui| {
+                                        knob(ui, &p.tape.drive, setter, brown);
+                                        knob(ui, &p.tape.squash, setter, brown);
+                                        knob(ui, &p.tape.age, setter, brown);
+                                        knob(ui, &p.tape.mix, setter, brown);
                                     });
                                     let red = Color32::from_rgb(0xff, 0x5a, 0x5f);
                                     card(ui, "CLIPPER", red, Some(&p.clipper.on), setter, |ui| {
@@ -888,6 +1210,9 @@ impl Plugin for MultiFxRack {
                                         knob(ui, &p.filter.cutoff, setter, cyan);
                                         knob(ui, &p.filter.resonance, setter, cyan);
                                     });
+                                });
+                                ui.add_space(6.0_f32);
+                                ui.horizontal_top(|ui| {
                                     let yellow = Color32::from_rgb(0xf5, 0xd0, 0x42);
                                     card(
                                         ui,
@@ -903,9 +1228,6 @@ impl Plugin for MultiFxRack {
                                             knob(ui, &p.grain.mix, setter, yellow);
                                         },
                                     );
-                                });
-                                ui.add_space(8.0_f32);
-                                ui.horizontal_top(|ui| {
                                     let pink = Color32::from_rgb(0xff, 0x6e, 0xc7);
                                     card(
                                         ui,
@@ -918,21 +1240,43 @@ impl Plugin for MultiFxRack {
                                             knob(ui, &p.repeat.mix, setter, pink);
                                         },
                                     );
+                                    let teal = Color32::from_rgb(0x4d, 0xe8, 0xc8);
+                                    card(ui, "DOUBLER", teal, Some(&p.doubler.on), setter, |ui| {
+                                        knob(ui, &p.doubler.time, setter, teal);
+                                        knob(ui, &p.doubler.depth, setter, teal);
+                                        knob(ui, &p.doubler.width, setter, teal);
+                                        knob(ui, &p.doubler.mix, setter, teal);
+                                    });
+                                    let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
+                                    card(ui, "OUTPUT", green, None, setter, |ui| {
+                                        knob(ui, &p.output, setter, green);
+                                    });
+                                });
+                                ui.add_space(6.0_f32);
+                                ui.horizontal_top(|ui| {
                                     let violet = Color32::from_rgb(0xb0, 0x7c, 0xff);
+                                    card(ui, "SLAP", violet, Some(&p.slap.on), setter, |ui| {
+                                        knob(ui, &p.slap.time, setter, violet);
+                                        knob(ui, &p.slap.feedback, setter, violet);
+                                        knob(ui, &p.slap.tone, setter, violet);
+                                        knob(ui, &p.slap.mix, setter, violet);
+                                    });
                                     card(ui, "DELAY", violet, Some(&p.delay.on), setter, |ui| {
                                         knob(ui, &p.delay.time, setter, violet);
                                         knob(ui, &p.delay.feedback, setter, violet);
                                         knob(ui, &p.delay.mix, setter, violet);
                                     });
                                     let ice = Color32::from_rgb(0xa8, 0xe6, 0xff);
+                                    card(ui, "GATED VERB", ice, Some(&p.gated.on), setter, |ui| {
+                                        knob(ui, &p.gated.size, setter, ice);
+                                        knob(ui, &p.gated.threshold, setter, ice);
+                                        knob(ui, &p.gated.hold, setter, ice);
+                                        knob(ui, &p.gated.mix, setter, ice);
+                                    });
                                     card(ui, "SHIMMER", ice, Some(&p.shimmer.on), setter, |ui| {
                                         knob(ui, &p.shimmer.decay, setter, ice);
                                         knob(ui, &p.shimmer.amount, setter, ice);
                                         knob(ui, &p.shimmer.mix, setter, ice);
-                                    });
-                                    let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
-                                    card(ui, "OUTPUT", green, None, setter, |ui| {
-                                        knob(ui, &p.output, setter, green);
                                     });
                                 });
                             },
@@ -956,6 +1300,10 @@ impl Plugin for MultiFxRack {
         let repeat_fade = (self.sample_rate * REPEAT_FADE_MS / 1000.0) as usize;
         self.repeater = fx::Repeater::new(history, repeat_fade);
         self.shimmer = fx::Shimmer::new(self.sample_rate);
+        self.doubler = fx::Doubler::new(self.sample_rate);
+        self.slap = fx::Slap::new(self.sample_rate);
+        self.gated = fx::GatedReverb::new(self.sample_rate);
+        self.tape.set_head_bump(self.sample_rate);
         self.ramps = Ramps::new(self.sample_rate);
         true
     }
@@ -970,6 +1318,15 @@ impl Plugin for MultiFxRack {
         self.drive_aa = [fx::Adaa::default(); 2];
         self.clip_aa = [fx::Adaa::default(); 2];
         self.shimmer_dirty = false;
+        self.amp.reset();
+        self.tube.reset();
+        self.triode.reset();
+        self.comp.reset();
+        self.tape.reset();
+        self.tape.set_head_bump(self.sample_rate);
+        self.doubler.reset();
+        self.slap.reset();
+        self.gated.reset();
     }
 
     fn process(
@@ -991,6 +1348,17 @@ impl Plugin for MultiFxRack {
         let grain_size = (p.grain.size.value() / 1000.0 * sr) as usize;
         let grain_spray = p.grain.spray.value() / 1000.0 * sr;
         let grain_rate = 2f32.powf(p.grain.pitch.value() / 12.0);
+        self.amp.set_tone(
+            &color::AmpSettings {
+                bass_db: p.amp.bass.value(),
+                mid_db: p.amp.mid.value(),
+                treble_db: p.amp.treble.value(),
+            },
+            sr,
+        );
+        let comp_attack = fx::time_coef(p.comp.attack.value(), sr);
+        let comp_release = fx::time_coef(p.comp.release.value(), sr);
+        let gate_hold = (p.gated.hold.value() / 1000.0 * sr) as usize;
 
         for mut frame in buffer.iter_samples() {
             let drive_gain = p.drive.amount.smoothed.next();
@@ -1006,6 +1374,32 @@ impl Plugin for MultiFxRack {
             let shimmer_amount = p.shimmer.amount.smoothed.next();
             let shimmer_mix = p.shimmer.mix.smoothed.next();
             let out_gain = p.output.smoothed.next();
+            let amp_gain = db_to_gain(p.amp.gain.smoothed.next());
+            let amp_level = p.amp.level.smoothed.next();
+            let tube_drive = db_to_gain(p.tube.drive.smoothed.next());
+            let tube_bias = p.tube.bias.smoothed.next();
+            let tube_mix = p.tube.mix.smoothed.next();
+            let tri_drive = db_to_gain(p.triode.drive.smoothed.next());
+            let tri_bias = p.triode.bias.smoothed.next();
+            let tri_tone = p.triode.tone.smoothed.next();
+            let comp_threshold = p.comp.threshold.smoothed.next();
+            let comp_ratio = p.comp.ratio.smoothed.next();
+            let comp_makeup = p.comp.makeup.smoothed.next();
+            let tape_drive = db_to_gain(p.tape.drive.smoothed.next());
+            let tape_squash = p.tape.squash.smoothed.next();
+            let tape_age = p.tape.age.smoothed.next();
+            let tape_mix = p.tape.mix.smoothed.next();
+            let dbl_time = p.doubler.time.smoothed.next();
+            let dbl_depth = p.doubler.depth.smoothed.next();
+            let dbl_width = p.doubler.width.smoothed.next();
+            let dbl_mix = p.doubler.mix.smoothed.next();
+            let slap_time = p.slap.time.smoothed.next();
+            let slap_feedback = p.slap.feedback.smoothed.next();
+            let slap_tone = p.slap.tone.smoothed.next();
+            let slap_mix = p.slap.mix.smoothed.next();
+            let gate_size = p.gated.size.smoothed.next();
+            let gate_threshold = db_to_gain(p.gated.threshold.smoothed.next());
+            let gate_mix = p.gated.mix.smoothed.next();
 
             let drive_on = self.ramps.drive.next(p.drive.on.value());
             let clip_on = self.ramps.clip.next(p.clipper.on.value());
@@ -1014,6 +1408,14 @@ impl Plugin for MultiFxRack {
             let repeat_on = self.ramps.repeat.next(p.repeat.on.value());
             let delay_on = self.ramps.delay.next(p.delay.on.value());
             let shimmer_on = self.ramps.shimmer.next(p.shimmer.on.value());
+            let amp_on = self.ramps.amp.next(p.amp.on.value());
+            let tube_on = self.ramps.tube.next(p.tube.on.value());
+            let triode_on = self.ramps.triode.next(p.triode.on.value());
+            let comp_on = self.ramps.comp.next(p.comp.on.value());
+            let tape_on = self.ramps.tape.next(p.tape.on.value());
+            let doubler_on = self.ramps.doubler.next(p.doubler.on.value());
+            let slap_on = self.ramps.slap.next(p.slap.on.value());
+            let gated_on = self.ramps.gated.next(p.gated.on.value());
 
             let delay_samples = (delay_time / 1000.0 * sr).clamp(1.0, (delay_len - 2) as f32);
             let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
@@ -1024,11 +1426,50 @@ impl Plugin for MultiFxRack {
             }
 
             // Bypassed modules are skipped entirely; while fading they crossfade dry/wet
+            if amp_on > 0.0 {
+                let dry = x;
+                self.amp.process(&mut x, amp_gain, amp_level);
+                blend(&mut x, dry, amp_on);
+            }
+            if tube_on > 0.0 {
+                self.tube
+                    .process(&mut x, tube_drive, tube_bias, tube_mix * tube_on);
+            }
+            if triode_on > 0.0 {
+                let dry = x;
+                self.triode
+                    .process(&mut x, tri_drive, tri_bias, tri_tone, sr);
+                blend(&mut x, dry, triode_on);
+            }
             for ch in 0..2 {
                 if drive_on > 0.0 {
                     let wet = self.drive_aa[ch].tanh(x[ch] * drive_gain);
                     x[ch] += (wet - x[ch]) * drive_on;
                 }
+            }
+            if comp_on > 0.0 {
+                let dry = x;
+                self.comp.process(
+                    &mut x,
+                    comp_threshold,
+                    comp_ratio,
+                    comp_attack,
+                    comp_release,
+                    comp_makeup,
+                );
+                blend(&mut x, dry, comp_on);
+            }
+            if tape_on > 0.0 {
+                self.tape.process(
+                    &mut x,
+                    tape_drive,
+                    tape_squash,
+                    tape_age,
+                    tape_mix * tape_on,
+                    sr,
+                );
+            }
+            for ch in 0..2 {
                 if clip_on > 0.0 {
                     let wet = self.clip_aa[ch].hard_clip(x[ch], ceiling);
                     x[ch] += (wet - x[ch]) * clip_on;
@@ -1050,6 +1491,26 @@ impl Plugin for MultiFxRack {
             );
             self.repeater
                 .process(&mut x, repeat_on > 0.0, slice, repeat_mix * repeat_on);
+            if doubler_on > 0.0 {
+                self.doubler.process(
+                    &mut x,
+                    dbl_time,
+                    dbl_depth,
+                    dbl_width,
+                    dbl_mix * doubler_on,
+                    sr,
+                );
+            }
+            if slap_on > 0.0 {
+                self.slap.process(
+                    &mut x,
+                    slap_time,
+                    slap_feedback,
+                    slap_tone,
+                    slap_mix * slap_on,
+                    sr,
+                );
+            }
             for ch in 0..2 {
                 let buf = &mut self.delay_buf[ch];
                 if delay_on > 0.0 {
@@ -1060,6 +1521,16 @@ impl Plugin for MultiFxRack {
                     // Write silence while off so re-enabling doesn't replay a stale tail
                     buf[self.write_pos] = 0.0;
                 }
+            }
+            if gated_on > 0.0 {
+                self.gated.process(
+                    &mut x,
+                    gate_size,
+                    gate_threshold,
+                    gate_hold,
+                    gate_mix * gated_on,
+                    sr,
+                );
             }
             if shimmer_on > 0.0 {
                 self.shimmer.process(
@@ -1081,7 +1552,7 @@ impl Plugin for MultiFxRack {
         }
 
         // Feedback effects ring on after the input stops, so keep the host from suspending us
-        if p.delay.on.value() || p.shimmer.on.value() {
+        if p.delay.on.value() || p.shimmer.on.value() || p.slap.on.value() || p.gated.on.value() {
             ProcessStatus::KeepAlive
         } else {
             ProcessStatus::Normal
@@ -1089,10 +1560,21 @@ impl Plugin for MultiFxRack {
     }
 }
 
+fn db_to_gain(db: f32) -> f32 {
+    util::db_to_gain(db)
+}
+
+/// Crossfades a processed frame back toward `dry` (module bypass fades).
+fn blend(x: &mut fx::Frame, dry: fx::Frame, amount: f32) {
+    for ch in 0..2 {
+        x[ch] = dry[ch] + (x[ch] - dry[ch]) * amount;
+    }
+}
+
 impl ClapPlugin for MultiFxRack {
     const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("Drive, clipper, filter, granulizer, beat repeat, delay and shimmer reverb in series");
+        Some("16-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[
@@ -1100,6 +1582,8 @@ impl ClapPlugin for MultiFxRack {
         ClapFeature::Stereo,
         ClapFeature::Mono,
         ClapFeature::Distortion,
+        ClapFeature::Compressor,
+        ClapFeature::Chorus,
         ClapFeature::Filter,
         ClapFeature::Granular,
         ClapFeature::Glitch,
@@ -1114,6 +1598,7 @@ impl Vst3Plugin for MultiFxRack {
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
         Vst3SubCategory::Fx,
         Vst3SubCategory::Distortion,
+        Vst3SubCategory::Dynamics,
         Vst3SubCategory::Filter,
         Vst3SubCategory::Delay,
         Vst3SubCategory::Reverb,

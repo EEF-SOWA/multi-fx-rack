@@ -5,7 +5,7 @@
 ## 1. 다이내믹스 (음량 제어)
 | 이펙트 | 하는 일 | 핵심 파라미터 |
 |---|---|---|
-| Compressor | 큰 소리를 눌러 다이내믹 레인지 축소 | Threshold, Ratio, Attack, Release, Knee, Makeup |
+| ✅ Compressor | 큰 소리를 눌러 다이내믹 레인지 축소 | Threshold, Ratio, Attack, Release, Knee, Makeup |
 | Limiter | 천장(ceiling) 위로 절대 안 넘게 (무한대 비율 컴프) | Ceiling, Release, Lookahead |
 | ✅ Clipper | 천장 위 파형을 잘라냄. 리미터보다 빠르고 공격적 | Ceiling, Hard/Soft |
 | Expander / Gate | 작은 소리를 더 줄이거나 끊음 (노이즈 제거) | Threshold, Range, Hold |
@@ -19,10 +19,12 @@
 |---|---|
 | ✅ Drive / Overdrive | 부드러운 tanh 계열 클리핑, 따뜻한 배음 |
 | Distortion / Fuzz | 강한 클리핑, 거친 배음 |
-| Tape / Tube Saturation | 테이프·진공관 특성 모델링 (짝수 배음, 컴프감) |
+| ✅ Tape / Tube Saturation | 테이프·진공관 특성 모델링 (짝수 배음, 컴프감) |
 | Bitcrusher | 비트 깊이 감소, 디지털 노이즈 |
 | Sample-rate Reducer (Decimator) | 샘플레이트 감소, 에일리어싱 |
 | Waveshaper | 임의 전달 곡선으로 파형 변형 |
+| ✅ Amp Sim | 프리앰프 클리핑 + 3밴드 톤스택 + 캐비닛 대역 제한 |
+| ✅ Dual Triode | 진공관 2단(12AX7 두 반쪽) 캐스케이드 |
 | Exciter | 고역 배음만 살짝 추가해서 선명하게 |
 
 ## 3. 필터 / EQ (주파수 제어)
@@ -41,6 +43,7 @@
 | 이펙트 | 하는 일 |
 |---|---|
 | Chorus | 살짝 피치가 흔들리는 사본을 섞어서 두껍게 |
+| ✅ Doubler | 짧게 지연되고 살짝 흔들리는 사본 2개를 좌우로 (더블 트래킹 흉내) |
 | Flanger | 아주 짧은 딜레이를 흔들어서 제트기 소리 |
 | Phaser | 올패스 필터 위상 이동, 쉭쉭 소리 |
 | Tremolo | 음량을 LFO로 흔들기 |
@@ -56,7 +59,9 @@
 | ✅ Delay / Echo | 반복 메아리 (Feedback, Mix) |
 | Ping-pong Delay | 좌우로 번갈아 튀는 딜레이 |
 | Tape Delay | 피치 흔들림과 고역 감쇠가 있는 빈티지 딜레이 |
-| Reverb (Hall, Room, Plate, Spring) | 공간 잔향 |
+| Reverb (Hall, Room, Plate, Spring) |
+| ✅ Gated Reverb | 게이트로 잔향을 뚝 끊는 80년대 드럼 사운드 |
+| ✅ Slap Delay | 40~200ms 짧은 한 번 메아리 (로커빌리 보컬) | 공간 잔향 |
 | Convolution Reverb | 실제 공간 임펄스 응답으로 잔향 |
 | ✅ Shimmer | 리버브 피드백에 옥타브 업 피치시프트, 천상의 패드 |
 | Reverse Reverb | 잔향이 거꾸로 차오름 |
