@@ -1299,6 +1299,21 @@ fn draw_text(
     painter.galley(pos, galley, color);
 }
 
+/// Value text for a 40px cell: drop spaces and tighten letter spacing when it runs long.
+fn value_display(raw: &str) -> (String, f32) {
+    let shown = if raw.chars().count() > 6 {
+        raw.replace(' ', "")
+    } else {
+        raw.to_owned()
+    };
+    let spacing = if shown.chars().count() > 6 {
+        -0.4_f32
+    } else {
+        0.0_f32
+    };
+    (shown, spacing)
+}
+
 fn drag_normalized(current: f32, delta_y: f32) -> f32 {
     (current - delta_y * 0.005_f32).clamp(0.0_f32, 1.0_f32)
 }
@@ -1419,15 +1434,7 @@ fn knob<P: Param>(
     );
 
     let raw = param.to_string();
-    let mut shown = raw.clone();
-    if shown.chars().count() > 6 {
-        shown = shown.replace(' ', "");
-    }
-    let spacing = if shown.chars().count() > 6 {
-        -0.4_f32
-    } else {
-        0.0_f32
-    };
+    let (shown, spacing) = value_display(&raw);
     draw_text(
         &painter,
         egui::pos2(cell.center().x, rect.bottom() + 20.0_f32),
@@ -2229,8 +2236,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn slow_drag_accumulates_past_a_pitch_step() {
-        // One pitch step is 1/24 of the range; 1 px per frame must still get there
+    fn drag_normalized_moves_and_clamps() {
+        // Only covers the math; that knob() keeps the unsnapped value for stepped params
+        // (Pitch) is not tested, check it by dragging Pitch slowly in the standalone.
         let moved = (0..9).fold(0.5, |v, _| drag_normalized(v, -1.0));
         assert!(moved - 0.5 > 1.0 / 24.0, "moved = {moved}");
         assert_eq!(drag_normalized(0.999, -10.0), 1.0);
@@ -2254,33 +2262,41 @@ mod tests {
     }
 
     #[test]
-    fn knob_labels_fit_40px_cell() {
+    fn knob_text_fits_40px_cell() {
         let ctx = egui::Context::default();
         ctx.begin_pass(egui::RawInput::default());
-        let labels = [
-            "Gain", "Bass", "Mid", "Treb", "Level", "Drive", "Bias", "Mix", "Tone", "Thresh",
-            "Ratio", "Attack", "Rel", "Mkup", "Squash", "Age", "Ceil", "Cut", "Reso", "Size",
-            "Dens", "Spray", "Pitch", "Time", "Depth", "Width", "Fdbk", "Hold", "Decay", "Shim",
-            "Output", "DIV",
-        ];
-        for label in labels {
-            let (raw, spacing) = ctx.fonts(|f| {
-                let galley = f.layout_no_wrap(
-                    label.to_owned(),
-                    egui::FontId::monospace(10.0),
-                    TEXT_2,
-                );
-                let w = galley.size().x;
-                (w, label_spacing_for(w, label))
-            });
-            let n = label.chars().count();
-            let fitted = raw + spacing * (n - 1) as f32;
-            println!("{label}: raw={raw:.2}px spacing={spacing:.2} fitted={fitted:.2}px");
+        let width = |text: &str| {
+            ctx.fonts(|f| {
+                f.layout_no_wrap(text.to_owned(), egui::FontId::monospace(10.0), TEXT_2)
+                    .size()
+                    .x
+            })
+        };
+        let params = RackParams::default();
+        for (id, ptr, _) in params.param_map() {
+            // Bypass toggles and the Division selector are not drawn as knobs
+            if id.ends_with("_on") || id == "rpt_div" {
+                continue;
+            }
+            let name = unsafe { ptr.name() };
+            let label = label_display(name);
+            let w = width(label);
+            let fitted = w + label_spacing_for(w, label) * (label.chars().count() - 1) as f32;
             assert!(
                 fitted <= KNOB_CELL_W + 0.01,
-                "{label}: raw={raw:.2} spacing={spacing:.2} fitted={fitted:.2}"
+                "label {label} ({id}): {fitted:.2}px"
             );
+
+            for step in 0..=100 {
+                let raw = unsafe { ptr.normalized_value_to_string(step as f32 / 100.0, true) };
+                let (shown, spacing) = value_display(&raw);
+                let fitted = width(&shown) + spacing * (shown.chars().count() - 1) as f32;
+                assert!(
+                    fitted <= KNOB_CELL_W + 0.01,
+                    "value {raw:?} of {id}: {fitted:.2}px"
+                );
+            }
         }
-        ctx.end_pass();
+        let _ = ctx.end_pass();
     }
 }
