@@ -65,6 +65,11 @@ impl Ramp {
         self.value
     }
 
+    /// True once fully faded out.
+    pub fn is_off(&self) -> bool {
+        self.value == 0.0
+    }
+
     /// True only on the sample a fade-out reached zero. Bypassed modules are skipped, so this is
     /// when to drop their state; otherwise re-enabling replays whatever they held back then.
     pub fn ended(&self) -> bool {
@@ -144,8 +149,14 @@ struct Grain {
     len: usize,
 }
 
+/// Grains faster than this read the lowpassed history. Slower ones only fold content above
+/// 18 kHz, which isn't worth the darker sound of the filtered copy.
+const GRAIN_FILTERED_RATE: f32 = 1.33;
+
 pub struct Granulizer {
     buf: [Vec<f32>; 2],
+    lp_buf: [Vec<f32>; 2],
+    lp: [QuarterBandLowpass; 2],
     write: usize,
     grains: [Grain; MAX_GRAINS],
     until_next: f32,
@@ -156,6 +167,8 @@ impl Granulizer {
     pub fn new(len: usize) -> Self {
         Self {
             buf: [vec![0.0; len], vec![0.0; len]],
+            lp_buf: [vec![0.0; len], vec![0.0; len]],
+            lp: [QuarterBandLowpass::default(); 2],
             write: 0,
             grains: [Grain::default(); MAX_GRAINS],
             until_next: 0.0,
@@ -165,6 +178,8 @@ impl Granulizer {
 
     pub fn reset(&mut self) {
         self.buf.iter_mut().for_each(|b| b.fill(0.0));
+        self.lp_buf.iter_mut().for_each(|b| b.fill(0.0));
+        self.lp = [QuarterBandLowpass::default(); 2];
         self.grains = [Grain::default(); MAX_GRAINS];
         self.until_next = 0.0;
     }
@@ -187,6 +202,7 @@ impl Granulizer {
         let n = self.buf[0].len();
         for ch in 0..2 {
             self.buf[ch][self.write] = frame[ch];
+            self.lp_buf[ch][self.write] = self.lp[ch].tick(frame[ch]);
         }
 
         self.until_next -= 1.0;
@@ -209,7 +225,12 @@ impl Granulizer {
         for g in self.grains.iter_mut().filter(|g| g.active) {
             let window = 0.5 - 0.5 * (2.0 * PI * g.age as f32 / g.len as f32).cos();
             for ch in 0..2 {
-                wet[ch] += read_hermite(&self.buf[ch], g.pos) * window;
+                let buf = if g.rate > GRAIN_FILTERED_RATE {
+                    &self.lp_buf[ch]
+                } else {
+                    &self.buf[ch]
+                };
+                wet[ch] += read_hermite(buf, g.pos) * window;
             }
             g.pos = (g.pos + g.rate) % n as f32;
             g.age += 1;
@@ -422,6 +443,7 @@ impl ReverbCore {
 
 struct ShimmerChannel {
     reverb: ReverbCore,
+    lp: QuarterBandLowpass,
     shifter: PitchShifter,
     feedback: f32,
 }
@@ -434,6 +456,7 @@ impl Shimmer {
     pub fn new(sr: f32) -> Self {
         let channel = |spread: usize| ShimmerChannel {
             reverb: ReverbCore::new(sr, spread, 0.3),
+            lp: QuarterBandLowpass::default(),
             shifter: PitchShifter::new(sr),
             feedback: 0.0,
         };
@@ -446,6 +469,7 @@ impl Shimmer {
         for c in &mut self.channels {
             c.reverb.reset();
             c.shifter.buf.fill(0.0);
+            c.lp = QuarterBandLowpass::default();
             c.feedback = 0.0;
         }
     }
@@ -457,7 +481,8 @@ impl Shimmer {
             // tanh keeps the pitch-shifted feedback loop bounded at any setting
             let input = 0.05 * (frame[ch] + amount * c.feedback);
             let s = c.reverb.tick(input, decay);
-            c.feedback = c.shifter.tick(s, 2.0).tanh();
+            // The octave-up shifter reads at double speed, so it must not see the top octave
+            c.feedback = c.shifter.tick(c.lp.tick(s), 2.0).tanh();
             wet[ch] = s;
         }
         mix_into(frame, wet, mix);
@@ -576,6 +601,32 @@ impl<const N: usize> Halfband<N> {
 
     fn down(&mut self, x0: f32, x1: f32) -> f32 {
         let (a, b) = self.branches(x1, x0);
+        0.5 * (a + b)
+    }
+}
+
+/// The oversampler's first halfband run at full rate as a plain lowpass: flat to 0.227 fs and
+/// -103 dB from 0.273 fs. Reading a buffer at double speed folds everything above a quarter of the
+/// sample rate back down, so pitch-up readers take their input through this.
+#[derive(Clone, Copy, Default)]
+pub struct QuarterBandLowpass {
+    /// Per allpass section: x[n-1], x[n-2], y[n-1], y[n-2]
+    state: [[f32; 4]; 8],
+    prev: f32,
+}
+
+impl QuarterBandLowpass {
+    pub fn tick(&mut self, x: f32) -> f32 {
+        // Branch 0 sees x[n], branch 1 sees x[n-1]; each allpass runs in z^-2 at the full rate
+        let (mut a, mut b) = (x, self.prev);
+        self.prev = x;
+        for i in 0..8 {
+            let v = if i % 2 == 0 { &mut a } else { &mut b };
+            let [x1, x2, y1, y2] = self.state[i];
+            let y = HALFBAND_1[i] * (*v - y2) + x2;
+            self.state[i] = [*v, x1, y, y1];
+            *v = y;
+        }
         0.5 * (a + b)
     }
 }
@@ -1154,6 +1205,41 @@ mod tests {
         let sd = (seg.iter().map(|x| x * x).sum::<f32>() / seg.len() as f32).sqrt();
         let outside = seg.iter().filter(|x| x.abs() > sd).count() as f32 / seg.len() as f32;
         assert!(outside / 0.3173 > 0.5, "density {}", outside / 0.3173);
+    }
+
+    #[test]
+    fn quarter_band_lowpass_passes_the_band_and_stops_above_a_quarter_of_sr() {
+        let sr = 48_000.0;
+        for (hz, lo, hi) in [
+            (1000.0, -0.01, 0.01),
+            (10_000.0, -0.01, 0.01),
+            (13_500.0, -200.0, -90.0),
+        ] {
+            let mut lp = QuarterBandLowpass::default();
+            let g = sine_gain_db(hz, sr, |x| lp.tick(x));
+            assert!((lo..hi).contains(&g), "{hz} Hz: {g} dB");
+        }
+    }
+
+    #[test]
+    fn pitched_up_grains_do_not_fold_highs_back_down() {
+        // +12 st reads at double speed: a 15 kHz input would come out at 48 - 30 = 18 kHz
+        let sr = 48_000.0;
+        let peak = |hz: f32| {
+            let mut g = Granulizer::new(96_000);
+            let w = 2.0 * PI * hz / sr;
+            let mut peak = 0.0f32;
+            for i in 0..48_000 {
+                let mut f = [(w * (i % 48_000) as f32).sin() * 0.5; 2];
+                g.process(&mut f, 3840, 20.0, 0.0, 2.0, 1.0, sr, true);
+                if i > 24_000 {
+                    peak = peak.max(f[0].abs());
+                }
+            }
+            peak
+        };
+        assert!(peak(15_000.0) < 1e-3, "folded alias {}", peak(15_000.0));
+        assert!(peak(4_000.0) > 0.1, "wanted tone {}", peak(4_000.0));
     }
 
     #[test]

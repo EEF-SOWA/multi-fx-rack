@@ -15,7 +15,7 @@ const BYPASS_FADE_MS: f32 = 10.0;
 const REPEAT_FADE_MS: f32 = 4.0;
 
 /// Serial chain: Amp -> Tube -> Dual Triode -> Drive -> Comp -> Tape -> Clipper -> Filter ->
-/// Granulizer -> Beat Repeat -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer ->
+/// Granulizer -> Beat Repeat -> Reverser -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer ->
 /// Chorus -> Flanger -> Phaser -> Bitcrusher -> Widener -> Tape Stop -> Output.
 pub struct MultiFxRack {
     params: Arc<RackParams>,
@@ -25,6 +25,7 @@ pub struct MultiFxRack {
     write_pos: usize,
     granulizer: fx::Granulizer,
     repeater: fx::Repeater,
+    reverser: extra::Reverser,
     shimmer: fx::Shimmer,
     color: color::ColorChain,
     doubler: fx::Doubler,
@@ -48,6 +49,7 @@ struct Ramps {
     filter: fx::Ramp,
     grain: fx::Ramp,
     repeat: fx::Ramp,
+    reverse: fx::Ramp,
     delay: fx::Ramp,
     shimmer: fx::Ramp,
     chorus: fx::Ramp,
@@ -67,6 +69,7 @@ impl Ramps {
             filter: r(),
             grain: r(),
             repeat: r(),
+            reverse: r(),
             delay: r(),
             shimmer: r(),
             chorus: r(),
@@ -80,7 +83,7 @@ impl Ramps {
 
 #[derive(Params)]
 pub struct RackParams {
-    #[persist = "editor-state-v4"]
+    #[persist = "editor-state-v5"]
     editor_state: Arc<EguiState>,
     #[nested(group = "Amp")]
     amp: AmpParams,
@@ -102,6 +105,8 @@ pub struct RackParams {
     grain: GrainParams,
     #[nested(group = "Beat Repeat")]
     repeat: RepeatParams,
+    #[nested(group = "Reverser")]
+    reverse: ReverseParams,
     #[nested(group = "Doubler")]
     doubler: DoublerParams,
     #[nested(group = "Slap Delay")]
@@ -246,6 +251,16 @@ struct RepeatParams {
     #[id = "rpt_div"]
     division: EnumParam<Division>,
     #[id = "rpt_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct ReverseParams {
+    #[id = "rev_on"]
+    on: BoolParam,
+    #[id = "rev_size"]
+    size: FloatParam,
+    #[id = "rev_mix"]
     mix: FloatParam,
 }
 
@@ -509,7 +524,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(1260, 880),
+            editor_state: EguiState::from_size(1500, 760),
             amp: AmpParams {
                 on: BoolParam::new("Amp On", false),
                 gain: db_param("Gain", 18.0, 0.0, 40.0),
@@ -675,6 +690,22 @@ impl Default for RackParams {
             repeat: RepeatParams {
                 on: BoolParam::new("Repeat On", false),
                 division: EnumParam::new("Division", Division::Sixteenth),
+                mix: percent_param("Mix", 1.0),
+            },
+            reverse: ReverseParams {
+                on: BoolParam::new("Reverser On", false),
+                size: FloatParam::new(
+                    "Size",
+                    250.0,
+                    FloatRange::Skewed {
+                        min: 50.0,
+                        max: 1000.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(50.0))
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 mix: percent_param("Mix", 1.0),
             },
             delay: DelayParams {
@@ -854,6 +885,7 @@ impl Default for MultiFxRack {
             // Real sizes come from initialize(); these just keep the struct valid until then
             granulizer: fx::Granulizer::new(1),
             repeater: fx::Repeater::new(8, 0),
+            reverser: extra::Reverser::new(44_100.0),
             shimmer: fx::Shimmer::new(44_100.0),
             color: color::ColorChain::new(44_100.0, BYPASS_FADE_MS),
             doubler: fx::Doubler::new(44_100.0),
@@ -948,7 +980,7 @@ impl Group {
     }
 }
 
-pub const CHAIN: [(&str, Group); 22] = [
+pub const CHAIN: [(&str, Group); 23] = [
     ("AMP", Group::Tone),
     ("TUBE", Group::Sat),
     ("DUAL TRIODE", Group::Sat),
@@ -959,6 +991,7 @@ pub const CHAIN: [(&str, Group); 22] = [
     ("FILTER", Group::Tone),
     ("GRANULIZER", Group::Time),
     ("BEAT REPEAT", Group::Dyn),
+    ("REVERSER", Group::Time),
     ("DOUBLER", Group::Time),
     ("SLAP", Group::Time),
     ("DELAY", Group::Time),
@@ -973,14 +1006,21 @@ pub const CHAIN: [(&str, Group); 22] = [
     ("OUTPUT", Group::Out),
 ];
 
-const OUTPUT_INDEX: usize = 21;
+const OUTPUT_INDEX: usize = 22;
 
 const _: () = {
-    assert!(CHAIN.len() == 22);
+    assert!(CHAIN.len() == 23);
     assert!(matches!(CHAIN[OUTPUT_INDEX].1, Group::Out));
+    // The last row is laid out as ..., RANDOM, OUTPUT spanning the final two columns
+    assert!(OUTPUT_INDEX % COLS == COLS - 3 && OUTPUT_INDEX / COLS == ROWS - 1);
 };
 
-// Layout tokens (canvas 1260x880, lcd content 952x780)
+/// Cards per grid row
+const COLS: usize = 5;
+/// Grid rows: the chain plus OUTPUT's extra column and the RANDOM card fill 25 cells
+const ROWS: usize = 5;
+
+// Layout tokens (canvas 1500x760, lcd content 1192x660)
 const CARD_W: f32 = 232.0;
 const CARD_H: f32 = 112.0;
 const CARD_GAP: f32 = 8.0;
@@ -1004,7 +1044,7 @@ const BADGE_W: f32 = 24.0;
 const BADGE_H: f32 = 14.0;
 const LAMP_RADIUS: f32 = 5.0;
 const RAIL_SLOT_GAP: f32 = 4.0;
-const RAIL_SLOT_W: f32 = 39.45;
+const RAIL_SLOT_W: f32 = 48.0;
 
 /// Decorative GBA shell, triggers, D-pad, and buttons.
 fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
@@ -1776,17 +1816,18 @@ fn bypass_param(p: &RackParams, index: usize) -> Option<&BoolParam> {
         7 => Some(&p.filter.on),
         8 => Some(&p.grain.on),
         9 => Some(&p.repeat.on),
-        10 => Some(&p.doubler.on),
-        11 => Some(&p.slap.on),
-        12 => Some(&p.delay.on),
-        13 => Some(&p.gated.on),
-        14 => Some(&p.shimmer.on),
-        15 => Some(&p.chorus.on),
-        16 => Some(&p.flanger.on),
-        17 => Some(&p.phaser.on),
-        18 => Some(&p.crush.on),
-        19 => Some(&p.widener.on),
-        20 => Some(&p.tapestop.on),
+        10 => Some(&p.reverse.on),
+        11 => Some(&p.doubler.on),
+        12 => Some(&p.slap.on),
+        13 => Some(&p.delay.on),
+        14 => Some(&p.gated.on),
+        15 => Some(&p.shimmer.on),
+        16 => Some(&p.chorus.on),
+        17 => Some(&p.flanger.on),
+        18 => Some(&p.phaser.on),
+        19 => Some(&p.crush.on),
+        20 => Some(&p.widener.on),
+        21 => Some(&p.tapestop.on),
         _ => None,
     }
 }
@@ -1957,7 +1998,7 @@ impl Plugin for MultiFxRack {
                             egui::StrokeKind::Inside,
                         );
 
-                        // 1260x880 canvas -> lcd 968x796 -> content 952x780
+                        // 1500x760 canvas -> lcd 1208x676 -> content 1192x660
                         let content = lcd_rect.shrink(8.0_f32);
                         let focus: usize = ui.memory(|m| {
                             m.data
@@ -1978,7 +2019,7 @@ impl Plugin for MultiFxRack {
                                 painter.text(
                                     egui::pos2(header.left(), header.center().y),
                                     egui::Align2::LEFT_CENTER,
-                                    "22-SLOT STEREO FX ENGINE",
+                                    "23-SLOT STEREO FX ENGINE",
                                     egui::FontId::monospace(11.0),
                                     TEXT_2,
                                 );
@@ -2003,23 +2044,24 @@ impl Plugin for MultiFxRack {
                                 );
                                 let row_step = CARD_H + CARD_GAP;
 
-                                for row in 0..6 {
-                                    for col in 0..4 {
-                                        let i = row * 4 + col;
+                                for row in 0..ROWS {
+                                    for col in 0..COLS {
+                                        let i = row * COLS + col;
                                         // The last row is only partly filled
                                         if i >= CHAIN.len() {
                                             break;
                                         }
                                         let (title, group) = CHAIN[i];
                                         let card_rect = egui::Rect::from_min_size(
+                                            // OUTPUT sits right of the RANDOM card and fills the row
                                             grid + egui::vec2(
-                                                col as f32 * (CARD_W + CARD_GAP),
+                                                (col + usize::from(i == OUTPUT_INDEX)) as f32
+                                                    * (CARD_W + CARD_GAP),
                                                 row as f32 * row_step,
                                             ),
-                                            // OUTPUT takes the last row up to the RANDOM card
                                             egui::vec2(
                                                 if i == OUTPUT_INDEX {
-                                                    let span = (3 - col) as f32;
+                                                    let span = (COLS - 1 - col) as f32;
                                                     span * CARD_W + (span - 1.0) * CARD_GAP
                                                 } else {
                                                     CARD_W
@@ -2091,63 +2133,67 @@ impl Plugin for MultiFxRack {
                                                     a |= knob_at(ui, 1, &p.repeat.mix, setter, group, on);
                                                 }
                                                 10 => {
+                                                    a |= knob_at(ui, 0, &p.reverse.size, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.reverse.mix, setter, group, on);
+                                                }
+                                                11 => {
                                                     a |= knob_at(ui, 0, &p.doubler.time, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.doubler.depth, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.doubler.width, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.doubler.mix, setter, group, on);
                                                 }
-                                                11 => {
+                                                12 => {
                                                     a |= knob_at(ui, 0, &p.slap.time, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.slap.feedback, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.slap.tone, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.slap.mix, setter, group, on);
                                                 }
-                                                12 => {
+                                                13 => {
                                                     a |= knob_at(ui, 0, &p.delay.time, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.delay.feedback, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.delay.mix, setter, group, on);
                                                 }
-                                                13 => {
+                                                14 => {
                                                     a |= knob_at(ui, 0, &p.gated.size, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.gated.threshold, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.gated.hold, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.gated.mix, setter, group, on);
                                                 }
-                                                14 => {
+                                                15 => {
                                                     a |= knob_at(ui, 0, &p.shimmer.decay, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.shimmer.amount, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.shimmer.mix, setter, group, on);
                                                 }
-                                                15 => {
+                                                16 => {
                                                     a |= knob_at(ui, 0, &p.chorus.rate, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.chorus.depth, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.chorus.mix, setter, group, on);
                                                 }
-                                                16 => {
+                                                17 => {
                                                     a |= knob_at(ui, 0, &p.flanger.rate, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.flanger.depth, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.flanger.feedback, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.flanger.mix, setter, group, on);
                                                 }
-                                                17 => {
+                                                18 => {
                                                     a |= knob_at(ui, 0, &p.phaser.rate, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.phaser.depth, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.phaser.feedback, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.phaser.mix, setter, group, on);
                                                 }
-                                                18 => {
+                                                19 => {
                                                     a |= knob_at(ui, 0, &p.crush.bits, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.crush.down, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.crush.mix, setter, group, on);
                                                 }
-                                                19 => {
+                                                20 => {
                                                     a |= knob_at(ui, 0, &p.widener.width, setter, group, on);
                                                 }
-                                                20 => {
+                                                21 => {
                                                     a |= knob_at(ui, 0, &p.tapestop.stop, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.tapestop.start, setter, group, on);
                                                 }
-                                                21 => {
+                                                22 => {
                                                     let cell = egui::Rect::from_min_size(
                                                         ui.max_rect().min,
                                                         egui::vec2(
@@ -2251,12 +2297,14 @@ impl Plugin for MultiFxRack {
                                     }
                                 }
 
-                                // RANDOM sits after OUTPUT; it isn't part of the signal chain
+                                // RANDOM isn't part of the signal chain
                                 let random_index = CHAIN.len();
+                                // In the middle of the last row, where OUTPUT would otherwise start
+                                let random_col = OUTPUT_INDEX % COLS;
                                 let random_rect = egui::Rect::from_min_size(
                                     grid + egui::vec2(
-                                        3.0_f32 * (CARD_W + CARD_GAP),
-                                        (OUTPUT_INDEX / 4) as f32 * row_step,
+                                        random_col as f32 * (CARD_W + CARD_GAP),
+                                        (OUTPUT_INDEX / COLS) as f32 * row_step,
                                     ),
                                     egui::vec2(CARD_W, CARD_H),
                                 );
@@ -2294,11 +2342,17 @@ impl Plugin for MultiFxRack {
                                     TEXT_2,
                                 );
 
-                                // Flow triangles: only in the 3 column gaps of each row
-                                for row in 0..6 {
-                                    for col in 0..3 {
-                                        if row * 4 + col + 1 >= CHAIN.len() {
+                                // Flow triangles: only in the column gaps of each row
+                                for row in 0..ROWS {
+                                    for col in 0..COLS - 1 {
+                                        if row * COLS + col + 1 >= CHAIN.len() {
                                             break;
+                                        }
+                                        // RANDOM isn't in the signal path, so no arrows touch it
+                                        if row == OUTPUT_INDEX / COLS
+                                            && (col + 1 == random_col || col == random_col)
+                                        {
+                                            continue;
                                         }
                                         let cx = grid.x
                                             + (col + 1) as f32 * CARD_W
@@ -2319,8 +2373,8 @@ impl Plugin for MultiFxRack {
                                     }
                                 }
 
-                                // 21-slot chain rail
-                                let rail_top = grid.y + 6.0_f32 * row_step - CARD_GAP + RAIL_GAP;
+                                // Chain rail
+                                let rail_top = grid.y + ROWS as f32 * row_step - CARD_GAP + RAIL_GAP;
                                 let rail = egui::Rect::from_min_size(
                                     egui::pos2(content.left(), rail_top),
                                     egui::vec2(content.width(), RAIL_H),
@@ -2373,7 +2427,7 @@ impl Plugin for MultiFxRack {
                                         0_u8,
                                         if onp { g.color() } else { BORDER_OFF },
                                     );
-                                    if i > 0 && i % 4 == 0 {
+                                    if i > 0 && i % COLS == 0 {
                                         let x = slot.left() - RAIL_SLOT_GAP * 0.5_f32;
                                         painter.line_segment(
                                             [
@@ -2402,12 +2456,12 @@ impl Plugin for MultiFxRack {
                         // Wrap markers in the right shell margin
                         let grid_y = content.top() + HEADER_H + HEADER_GAP;
                         let row_step = CARD_H + CARD_GAP;
-                        for row in 1..6 {
+                        for row in 1..ROWS {
                             let y = grid_y + row as f32 * row_step - CARD_GAP * 0.5_f32;
                             ui.painter().text(
                                 egui::pos2(lcd_rect.right() + 14.0_f32, y),
                                 egui::Align2::LEFT_CENTER,
-                                format!("> {:02}", row * 4 + 1),
+                                format!("> {:02}", row * COLS + 1),
                                 egui::FontId::monospace(10.0),
                                 TEXT_2,
                             );
@@ -2430,6 +2484,7 @@ impl Plugin for MultiFxRack {
         self.granulizer = fx::Granulizer::new(history);
         let repeat_fade = (self.sample_rate * REPEAT_FADE_MS / 1000.0) as usize;
         self.repeater = fx::Repeater::new(history, repeat_fade);
+        self.reverser = extra::Reverser::new(self.sample_rate);
         self.shimmer = fx::Shimmer::new(self.sample_rate);
         self.color = color::ColorChain::new(self.sample_rate, BYPASS_FADE_MS);
         self.doubler = fx::Doubler::new(self.sample_rate);
@@ -2452,6 +2507,7 @@ impl Plugin for MultiFxRack {
         self.write_pos = 0;
         self.granulizer.reset();
         self.repeater.reset();
+        self.reverser.reset();
         self.shimmer.reset();
         self.color.reset();
         self.doubler.reset();
@@ -2494,82 +2550,10 @@ impl Plugin for MultiFxRack {
         let tstop_start_ms = p.tapestop.start.value();
 
         for mut frame in buffer.iter_samples() {
-            let cutoff = p.filter.cutoff.smoothed.next();
-            let q = p.filter.resonance.smoothed.next();
-            let grain_mix = p.grain.mix.smoothed.next();
-            let repeat_mix = p.repeat.mix.smoothed.next();
-            let delay_time = p.delay.time.smoothed.next();
-            let feedback = p.delay.feedback.smoothed.next();
-            let mix = p.delay.mix.smoothed.next();
-            let shimmer_decay = p.shimmer.decay.smoothed.next();
-            let shimmer_amount = p.shimmer.amount.smoothed.next();
-            let shimmer_mix = p.shimmer.mix.smoothed.next();
-            let out_gain = p.output.smoothed.next();
-            let g = color::GroupAmounts {
-                tone: p.group_tone.smoothed.next(),
-                sat: p.group_sat.smoothed.next(),
-                dynamics: p.group_dyn.smoothed.next(),
-                time: p.group_time.smoothed.next(),
-            };
-            let color_frame = color::ColorFrame {
-                amp_on: p.amp.on.value(),
-                amp_gain: db_to_gain(p.amp.gain.smoothed.next()),
-                amp_level: p.amp.level.smoothed.next(),
-                amp_bass_db: p.amp.bass.smoothed.next(),
-                amp_mid_db: p.amp.mid.smoothed.next(),
-                amp_treble_db: p.amp.treble.smoothed.next(),
-                tube_on: p.tube.on.value(),
-                tube_drive: db_to_gain(p.tube.drive.smoothed.next()),
-                tube_bias: p.tube.bias.smoothed.next(),
-                tube_mix: p.tube.mix.smoothed.next(),
-                triode_on: p.triode.on.value(),
-                triode_drive: db_to_gain(p.triode.drive.smoothed.next()),
-                triode_bias: p.triode.bias.smoothed.next(),
-                triode_tone_hz: p.triode.tone.smoothed.next(),
-                drive_on: p.drive.on.value(),
-                drive_gain: p.drive.amount.smoothed.next(),
-                comp_on: p.comp.on.value(),
-                comp_threshold_db: p.comp.threshold.smoothed.next(),
-                comp_ratio: p.comp.ratio.smoothed.next(),
-                comp_attack_ms,
-                comp_release_ms,
-                comp_makeup_db: p.comp.makeup.smoothed.next(),
-                tape_on: p.tape.on.value(),
-                tape_drive: db_to_gain(p.tape.drive.smoothed.next()),
-                tape_squash: p.tape.squash.smoothed.next(),
-                tape_age: p.tape.age.smoothed.next(),
-                tape_mix: p.tape.mix.smoothed.next(),
-                clip_on: p.clipper.on.value(),
-                clip_ceiling: p.clipper.ceiling.smoothed.next(),
-            };
-            let dbl_time = p.doubler.time.smoothed.next();
-            let dbl_depth = p.doubler.depth.smoothed.next();
-            let dbl_width = p.doubler.width.smoothed.next();
-            let dbl_mix = p.doubler.mix.smoothed.next();
-            let slap_time = p.slap.time.smoothed.next();
-            let slap_feedback = p.slap.feedback.smoothed.next();
-            let slap_tone = p.slap.tone.smoothed.next();
-            let slap_mix = p.slap.mix.smoothed.next();
-            let gate_size = p.gated.size.smoothed.next();
-            let gate_threshold = db_to_gain(p.gated.threshold.smoothed.next());
-            let gate_mix = p.gated.mix.smoothed.next();
-            let cho_rate = p.chorus.rate.smoothed.next();
-            let cho_depth = p.chorus.depth.smoothed.next();
-            let cho_mix = p.chorus.mix.smoothed.next();
-            let fla_rate = p.flanger.rate.smoothed.next();
-            let fla_depth = p.flanger.depth.smoothed.next();
-            let fla_fb = p.flanger.feedback.smoothed.next();
-            let fla_mix = p.flanger.mix.smoothed.next();
-            let phs_rate = p.phaser.rate.smoothed.next();
-            let phs_depth = p.phaser.depth.smoothed.next();
-            let phs_fb = p.phaser.feedback.smoothed.next();
-            let phs_mix = p.phaser.mix.smoothed.next();
-            let crush_mix = p.crush.mix.smoothed.next();
-            let wid_width = p.widener.width.smoothed.next();
-
             let filter_on = self.ramps.filter.next(p.filter.on.value());
             let grain_on = self.ramps.grain.next(p.grain.on.value());
             let repeat_on = self.ramps.repeat.next(p.repeat.on.value());
+            let reverse_on = self.ramps.reverse.next(p.reverse.on.value());
             let delay_on = self.ramps.delay.next(p.delay.on.value());
             let shimmer_on = self.ramps.shimmer.next(p.shimmer.on.value());
             let doubler_on = self.ramps.doubler.next(p.doubler.on.value());
@@ -2580,120 +2564,194 @@ impl Plugin for MultiFxRack {
             let phaser_on = self.ramps.phaser.next(p.phaser.on.value());
             let crush_on = self.ramps.crush.next(p.crush.on.value());
             let widen_on = self.ramps.widen.next(p.widener.on.value());
-
-            // The Hermite read touches two samples past the read point, so stay 2 behind the write
-            let delay_samples = (delay_time / 1000.0 * sr).clamp(2.0, (delay_len - 3) as f32);
-            let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
+            // Smoothers are only advanced for modules that are on or fading out: stepping all ~75
+            // of them every sample cost 0.6% of a core even with everything bypassed. One that sat
+            // still while its module was off just finishes its glide when the module comes back.
+            let out_gain = p.output.smoothed.next();
+            let g = color::GroupAmounts {
+                tone: p.group_tone.smoothed.next(),
+                sat: p.group_sat.smoothed.next(),
+                dynamics: p.group_dyn.smoothed.next(),
+                time: p.group_time.smoothed.next(),
+            };
 
             let mut x = input_frame(frame.iter_mut().map(|sample| *sample));
 
             // Bypassed modules are skipped entirely; while fading they crossfade dry/wet
-            self.color.process(&mut x, &color_frame, &g);
+            let color_on = p.amp.on.value()
+                || p.tube.on.value()
+                || p.triode.on.value()
+                || p.drive.on.value()
+                || p.comp.on.value()
+                || p.tape.on.value()
+                || p.clipper.on.value();
+            if color_on || !self.color.is_idle() {
+                let color_frame = color::ColorFrame {
+                    amp_on: p.amp.on.value(),
+                    amp_gain: db_to_gain(p.amp.gain.smoothed.next()),
+                    amp_level: p.amp.level.smoothed.next(),
+                    amp_bass_db: p.amp.bass.smoothed.next(),
+                    amp_mid_db: p.amp.mid.smoothed.next(),
+                    amp_treble_db: p.amp.treble.smoothed.next(),
+                    tube_on: p.tube.on.value(),
+                    tube_drive: db_to_gain(p.tube.drive.smoothed.next()),
+                    tube_bias: p.tube.bias.smoothed.next(),
+                    tube_mix: p.tube.mix.smoothed.next(),
+                    triode_on: p.triode.on.value(),
+                    triode_drive: db_to_gain(p.triode.drive.smoothed.next()),
+                    triode_bias: p.triode.bias.smoothed.next(),
+                    triode_tone_hz: p.triode.tone.smoothed.next(),
+                    drive_on: p.drive.on.value(),
+                    drive_gain: p.drive.amount.smoothed.next(),
+                    comp_on: p.comp.on.value(),
+                    comp_threshold_db: p.comp.threshold.smoothed.next(),
+                    comp_ratio: p.comp.ratio.smoothed.next(),
+                    comp_attack_ms,
+                    comp_release_ms,
+                    comp_makeup_db: p.comp.makeup.smoothed.next(),
+                    tape_on: p.tape.on.value(),
+                    tape_drive: db_to_gain(p.tape.drive.smoothed.next()),
+                    tape_squash: p.tape.squash.smoothed.next(),
+                    tape_age: p.tape.age.smoothed.next(),
+                    tape_mix: p.tape.mix.smoothed.next(),
+                    clip_on: p.clipper.on.value(),
+                    clip_ceiling: p.clipper.ceiling.smoothed.next(),
+                };
+                self.color.process(&mut x, &color_frame, &g);
+            }
             if filter_on > 0.0 {
+                let cutoff = p.filter.cutoff.smoothed.next();
+                let q = p.filter.resonance.smoothed.next();
                 for ch in 0..2 {
                     let wet = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
                     x[ch] += (wet - x[ch]) * filter_on * g.tone;
                 }
             }
+            // The granulizer and repeater always run, so their history stays current
+            let grain_mix = if grain_on > 0.0 {
+                p.grain.mix.smoothed.next() * grain_on * g.time
+            } else {
+                0.0
+            };
             self.granulizer.process(
                 &mut x,
                 grain_size,
                 p.grain.density.value(),
                 grain_spray,
                 grain_rate,
-                grain_mix * grain_on * g.time,
+                grain_mix,
                 sr,
                 grain_on > 0.0,
             );
-            self.repeater.process(
-                &mut x,
-                repeat_on > 0.0,
-                slice,
-                repeat_mix * repeat_on * g.dynamics,
-            );
+            let repeat_mix = if repeat_on > 0.0 {
+                p.repeat.mix.smoothed.next() * repeat_on * g.dynamics
+            } else {
+                0.0
+            };
+            self.repeater
+                .process(&mut x, repeat_on > 0.0, slice, repeat_mix);
+            if reverse_on > 0.0 {
+                let mix = p.reverse.mix.smoothed.next() * reverse_on * g.time;
+                self.reverser
+                    .process(&mut x, p.reverse.size.smoothed.next(), mix, sr);
+            }
             if doubler_on > 0.0 {
+                let d = &p.doubler;
                 self.doubler.process(
                     &mut x,
-                    dbl_time,
-                    dbl_depth,
-                    dbl_width,
-                    dbl_mix * doubler_on * g.time,
+                    d.time.smoothed.next(),
+                    d.depth.smoothed.next(),
+                    d.width.smoothed.next(),
+                    d.mix.smoothed.next() * doubler_on * g.time,
                     sr,
                 );
             }
             if slap_on > 0.0 {
+                let s = &p.slap;
                 self.slap.process(
                     &mut x,
-                    slap_time,
-                    slap_feedback,
-                    slap_tone,
-                    slap_mix * slap_on * g.time,
+                    s.time.smoothed.next(),
+                    s.feedback.smoothed.next(),
+                    s.tone.smoothed.next(),
+                    s.mix.smoothed.next() * slap_on * g.time,
                     sr,
                 );
             }
-            for ch in 0..2 {
-                if delay_on > 0.0 {
+            if delay_on > 0.0 {
+                let delay_time = p.delay.time.smoothed.next();
+                let feedback = p.delay.feedback.smoothed.next();
+                let mix = p.delay.mix.smoothed.next() * delay_on * g.time;
+                // The Hermite read touches two samples past the read point, so stay 2 behind
+                let delay_samples = (delay_time / 1000.0 * sr).clamp(2.0, (delay_len - 3) as f32);
+                let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
+                for ch in 0..2 {
                     let buf = &mut self.delay_buf[ch];
                     let wet = fx::read_hermite(buf, read_pos);
                     buf[self.write_pos] = x[ch] + wet * feedback;
-                    x[ch] += (wet - x[ch]) * mix * delay_on * g.time;
+                    x[ch] += (wet - x[ch]) * mix;
                 }
             }
             if gated_on > 0.0 {
+                let gt = &p.gated;
                 self.gated.process(
                     &mut x,
-                    gate_size,
-                    gate_threshold,
+                    gt.size.smoothed.next(),
+                    db_to_gain(gt.threshold.smoothed.next()),
                     gate_hold,
-                    gate_mix * gated_on * g.dynamics,
+                    gt.mix.smoothed.next() * gated_on * g.dynamics,
                     sr,
                 );
             }
             if shimmer_on > 0.0 {
+                let sh = &p.shimmer;
                 self.shimmer.process(
                     &mut x,
-                    shimmer_decay,
-                    shimmer_amount,
-                    shimmer_mix * shimmer_on * g.time,
+                    sh.decay.smoothed.next(),
+                    sh.amount.smoothed.next(),
+                    sh.mix.smoothed.next() * shimmer_on * g.time,
                 );
             }
             if chorus_on > 0.0 {
+                let c = &p.chorus;
                 self.chorus.process(
                     &mut x,
-                    cho_rate,
-                    cho_depth,
-                    cho_mix * chorus_on * g.time,
+                    c.rate.smoothed.next(),
+                    c.depth.smoothed.next(),
+                    c.mix.smoothed.next() * chorus_on * g.time,
                     sr,
                 );
             }
             if flanger_on > 0.0 {
+                let f = &p.flanger;
                 self.flanger.process(
                     &mut x,
-                    fla_rate,
-                    fla_depth,
-                    fla_fb,
-                    fla_mix * flanger_on * g.time,
+                    f.rate.smoothed.next(),
+                    f.depth.smoothed.next(),
+                    f.feedback.smoothed.next(),
+                    f.mix.smoothed.next() * flanger_on * g.time,
                     sr,
                 );
             }
             if phaser_on > 0.0 {
+                let ph = &p.phaser;
                 self.phaser.process(
                     &mut x,
-                    phs_rate,
-                    phs_depth,
-                    phs_fb,
-                    phs_mix * phaser_on * g.time,
+                    ph.rate.smoothed.next(),
+                    ph.depth.smoothed.next(),
+                    ph.feedback.smoothed.next(),
+                    ph.mix.smoothed.next() * phaser_on * g.time,
                     sr,
                 );
             }
             if crush_on > 0.0 {
-                self.crush
-                    .process(&mut x, crush_bits, crush_down, crush_mix * crush_on * g.sat);
+                let mix = p.crush.mix.smoothed.next() * crush_on * g.sat;
+                self.crush.process(&mut x, crush_bits, crush_down, mix);
             }
             if widen_on > 0.0 {
                 // Width eases back to 1.0 (unchanged) while bypassing
+                let width = p.widener.width.smoothed.next();
                 self.widener
-                    .process(&mut x, 1.0 + (wid_width - 1.0) * widen_on * g.tone);
+                    .process(&mut x, 1.0 + (width - 1.0) * widen_on * g.tone);
             }
             // Always runs: it records the input even while out of the way, so a stop can start at once
             self.tapestop.process(
@@ -2719,6 +2777,9 @@ impl Plugin for MultiFxRack {
             // Skipped modules keep their old state, so drop it or re-enabling replays stale audio
             if self.ramps.filter.ended() {
                 self.svf = [Svf::default(); 2];
+            }
+            if self.ramps.reverse.ended() {
+                self.reverser.reset();
             }
             if self.ramps.doubler.ended() {
                 self.doubler.reset();
@@ -2778,7 +2839,7 @@ fn input_frame(mut samples: impl Iterator<Item = f32>) -> fx::Frame {
 impl ClapPlugin for MultiFxRack {
     const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("22-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer, chorus, flanger, phaser, bitcrusher, widener, tape stop");
+        Some("23-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, reverser, doubler, slap, delay, gated reverb, shimmer, chorus, flanger, phaser, bitcrusher, widener, tape stop");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[

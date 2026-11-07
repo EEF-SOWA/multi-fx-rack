@@ -397,6 +397,12 @@ impl ColorChain {
         }
     }
 
+    /// True when every module has faded out and the block is passing samples through untouched,
+    /// so the caller may skip `process` until one is switched on again.
+    pub fn is_idle(&self) -> bool {
+        self.block.is_off()
+    }
+
     pub fn reset(&mut self) {
         self.os.iter_mut().for_each(Oversampler::reset);
         self.amp.reset();

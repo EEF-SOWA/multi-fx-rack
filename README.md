@@ -1,7 +1,7 @@
 # Multi FX Rack
 
-nih-plug (Rust) 22-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
-Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Flanger → Phaser →
+nih-plug (Rust) 23-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
+Granulizer → Beat Repeat → Reverser → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Flanger → Phaser →
 Bitcrusher → Widener → Tape Stop → Output.
 CLAP / VST3 / standalone, GBA-style egui GUI.
 
@@ -42,11 +42,14 @@ state handling, not this plugin.
 - The Clipper clips 3 dB under its ceiling and clamps at the ceiling after downsampling. Without the margin the downsampler overshoots by up to +3 dB on dense material; with a clamp alone it loses the oversampling's alias rejection.
 - Every module bypass crossfades over 10 ms, then its state is cleared so re-enabling never replays old audio. Beat Repeat loops crossfade over 4 ms (sin/cos).
 - Host samples are checked once on input: a NaN or Inf becomes silence instead of sticking in every filter and delay line.
+- Pitch-up grains (above +5 st) and the shimmer's octave-up shifter read through a quarter-band lowpass (the oversampler's halfband run at full rate, -103 dB from 0.273 fs). Reading at double speed would otherwise fold everything above a quarter of the sample rate back into the audio band.
+- Parameter smoothers only advance for modules that are on or fading out; stepping all of them every sample cost about 0.6% of a core with everything bypassed.
 - Delay lines use 4-point Hermite interpolation. Delay time is smoothed (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.
 - Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
 - Flanger: 0.5-8 ms swept delay with feedback from -70% to +70% (negative moves the comb peaks onto its notches).
 - Phaser: 4 allpass stages per channel, feedback capped at 70%.
+- Reverser: plays the recent input backwards in Size-long chunks, through two readers half a chunk apart whose sin² windows sum to 1, so chunk edges never click.
 - Tape Stop: turning it on slows playback to a halt over Stop ms (volume follows speed), bypassing it spins it back up over Start ms from the live signal and crossfades to it. The input is always recorded, so a stop can begin at any moment.
 - Bitcrusher: 2–16 bit, 1–32x sample-hold, intentionally aliasing.
 - Widener: mid/side width 0–200%.

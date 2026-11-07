@@ -203,6 +203,50 @@ impl Bitcrusher {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Reverser: plays the recent input backwards in chunks, as two overlapping windowed readers
+// ---------------------------------------------------------------------------------------------
+
+const REVERSER_MAX_SIZE_MS: f32 = 1000.0;
+
+pub struct Reverser {
+    lines: [DelayLine; 2],
+    phase: f32,
+}
+
+impl Reverser {
+    pub fn new(sr: f32) -> Self {
+        // A reader's delay grows to twice the chunk size before it wraps
+        let len = (sr * REVERSER_MAX_SIZE_MS * 0.002) as usize + 8;
+        Self {
+            lines: [DelayLine::new(len), DelayLine::new(len)],
+            phase: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::reset);
+        self.phase = 0.0;
+    }
+
+    /// `size_ms` is the length of each reversed chunk. Each reader's delay grows by 2 samples per
+    /// sample, so it walks backwards through the input; the two are half a chunk apart and their
+    /// sin^2 windows sum to 1, so chunk boundaries never click.
+    pub fn process(&mut self, frame: &mut Frame, size_ms: f32, mix: f32, sr: f32) {
+        let size = (size_ms.min(REVERSER_MAX_SIZE_MS) * 0.001 * sr).max(2.0);
+        self.phase = (self.phase + 1.0 / size) % 1.0;
+        let mut wet = [0.0; 2];
+        for ch in 0..2 {
+            for offset in [0.0, 0.5] {
+                let p = (self.phase + offset) % 1.0;
+                wet[ch] += self.lines[ch].read(2.0 * size * p) * (PI * p).sin().powi(2);
+            }
+            self.lines[ch].write(frame[ch]);
+        }
+        mix_into(frame, wet, mix);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Tape stop: playback slows to a halt while engaged, then spins back up from the live signal
 // ---------------------------------------------------------------------------------------------
 
@@ -606,6 +650,68 @@ mod tests {
         let high_cut = shelf_gain_db(18_000.0, 0.0, -12.0);
         assert!((high_cut + 12.0).abs() < 1.0, "{high_cut}");
         assert!(shelf_gain_db(500.0, 0.0, -12.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn reverser_silence_stays_silent_and_mix_zero_is_bit_exact() {
+        let (mut silent, mut dry) = (Reverser::new(SR), Reverser::new(SR));
+        for i in 0..4_800 {
+            let mut f = [0.0; 2];
+            silent.process(&mut f, 250.0, 1.0, SR);
+            assert!(f.iter().all(|v| v.abs() < 1e-6));
+            let x = [(i as f32 * 0.05).sin(); 2];
+            let mut f = x;
+            dry.process(&mut f, 250.0, 0.0, SR);
+            assert_eq!(f, x);
+        }
+    }
+
+    #[test]
+    fn reverser_plays_events_in_reverse_order() {
+        // A positive click, then a negative one 100 samples later. Within one chunk, played
+        // forwards they'd come out in that order; reversed, the negative one leads by 100
+        let mut r = Reverser::new(SR);
+        let mut out = vec![];
+        for i in 0..48_000 {
+            let x = match i {
+                10_000 => 1.0,
+                10_100 => -1.0,
+                _ => 0.0,
+            };
+            let mut f = [x; 2];
+            r.process(&mut f, 100.0, 1.0, SR);
+            out.push(f[0]);
+        }
+        // 0.3 skips the small opposite-sign ripples the interpolator leaves beside each click
+        let pairs = |lead: f32| {
+            (10_000..out.len() - 100)
+                .filter(|&t| out[t] * lead > 0.3 && out[t + 100] * -lead > 0.3)
+                .count()
+        };
+        assert!(pairs(-1.0) > 0, "no reversed pair");
+        assert_eq!(pairs(1.0), 0, "forward pair found");
+    }
+
+    #[test]
+    fn reverser_keeps_a_steady_tone_at_steady_level() {
+        // The two windows always sum to 1, so a sine never dips at chunk boundaries
+        let mut r = Reverser::new(SR);
+        let (mut lo, mut hi) = (f32::MAX, 0.0f32);
+        let mut acc = 0.0f32;
+        for i in 0..96_000 {
+            let mut f = [(2.0 * PI * 1000.0 * i as f32 / SR).sin(); 2];
+            r.process(&mut f, 100.0, 1.0, SR);
+            acc += f[0] * f[0];
+            if (i + 1) % 480 == 0 {
+                if i > 9_600 {
+                    let rms = (acc / 480.0).sqrt();
+                    lo = lo.min(rms);
+                    hi = hi.max(rms);
+                }
+                acc = 0.0;
+            }
+        }
+        assert!(hi < 1.0 && lo > 0.3, "rms {lo}..{hi}");
     }
 
     #[test]
