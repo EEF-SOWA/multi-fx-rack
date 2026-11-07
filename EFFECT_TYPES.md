@@ -44,7 +44,7 @@
 |---|---|
 | ✅ Chorus | 살짝 피치가 흔들리는 사본을 섞어서 두껍게 |
 | ✅ Doubler | 짧게 지연되고 살짝 흔들리는 사본 2개를 좌우로 (더블 트래킹 흉내) |
-| Flanger | 아주 짧은 딜레이를 흔들어서 제트기 소리 |
+| ✅ Flanger | 아주 짧은 딜레이를 흔들어서 제트기 소리 |
 | ✅ Phaser | 올패스 필터 위상 이동, 쉭쉭 소리 |
 | Tremolo | 음량을 LFO로 흔들기 |
 | Vibrato | 피치를 LFO로 흔들기 |
@@ -102,5 +102,4 @@ Gain, Phase invert, Mono maker, DC offset 제거, Dither, Metering (LUFS, Peak, 
 ---
 
 ### 다음 추가 후보 (이 랙 구조에 붙이기 쉬운 것)
-1. **Flanger**: 딜레이 버퍼를 그대로 재사용 가능
-2. **Tape Stop / Reverser**: Beat Repeat의 히스토리 버퍼 재사용
+1. **Tape Stop / Reverser**: Beat Repeat의 히스토리 버퍼 재사용

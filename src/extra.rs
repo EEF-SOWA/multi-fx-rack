@@ -45,6 +45,58 @@ impl Chorus {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Flanger: a very short delay swept by an LFO and fed back into itself, so the comb notches ring
+// ---------------------------------------------------------------------------------------------
+
+const FLANGER_MIN_MS: f32 = 0.5;
+const FLANGER_MAX_MS: f32 = 8.0;
+
+pub struct Flanger {
+    lines: [DelayLine; 2],
+    phase: f32,
+}
+
+impl Flanger {
+    pub fn new(sr: f32) -> Self {
+        let len = (sr * 0.012) as usize;
+        Self {
+            lines: [DelayLine::new(len), DelayLine::new(len)],
+            phase: 0.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::reset);
+        self.phase = 0.0;
+    }
+
+    /// `depth` 0..1 sweeps the delay exponentially around 2 ms (0.5..8 ms at full depth);
+    /// `feedback` is -0.9..0.9, and a negative value moves the comb's peaks onto its notches.
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        rate_hz: f32,
+        depth: f32,
+        feedback: f32,
+        mix: f32,
+        sr: f32,
+    ) {
+        self.phase = (self.phase + rate_hz / sr) % 1.0;
+        let (lo, hi) = (FLANGER_MIN_MS.ln(), FLANGER_MAX_MS.ln());
+        let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo) * depth.clamp(0.0, 1.0));
+        let fb = feedback.clamp(-0.9, 0.9);
+        let mut wet = [0.0; 2];
+        for ch in 0..2 {
+            let lfo = (2.0 * PI * (self.phase + 0.25 * ch as f32)).sin();
+            let delay_ms = (mid + half * lfo).exp();
+            wet[ch] = self.lines[ch].read(delay_ms * 0.001 * sr);
+            self.lines[ch].write(frame[ch] + fb * wet[ch]);
+        }
+        mix_into(frame, wet, mix);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Phaser: four first-order allpass stages per channel, one feedback tap, LFO-swept break frequency
 // ---------------------------------------------------------------------------------------------
 
@@ -220,6 +272,44 @@ mod tests {
         }
         let wobble = 20.0 * (hi / lo).log10();
         assert!(wobble < 0.8, "wobble {wobble} dB");
+    }
+
+    #[test]
+    fn flanger_silence_stays_silent() {
+        let mut f = Flanger::new(SR);
+        for _ in 0..2000 {
+            let mut x = [0.0; 2];
+            f.process(&mut x, 1.0, 1.0, -0.7, 1.0, SR);
+            assert!(x.iter().all(|v| v.abs() < 1e-6));
+        }
+    }
+
+    #[test]
+    fn flanger_stays_bounded_at_max_feedback_either_way() {
+        for fb in [0.7, -0.7] {
+            let mut f = Flanger::new(SR);
+            for i in 0..48_000 {
+                let mut x = [(2.0 * PI * 440.0 * i as f32 / SR).sin(); 2];
+                f.process(&mut x, 5.0, 1.0, fb, 1.0, SR);
+                // A comb with feedback 0.7 peaks at 1 / (1 - 0.7) = 3.33
+                assert!(x.iter().all(|v| v.is_finite() && v.abs() < 3.6), "fb {fb}");
+            }
+        }
+    }
+
+    #[test]
+    fn flanger_cancels_the_frequency_whose_half_period_is_the_delay() {
+        // Depth 0 holds the delay at 2 ms, so 250 Hz arrives exactly out of phase at mix 0.5
+        let mut f = Flanger::new(SR);
+        let mut peak = 0.0f32;
+        for i in 0..24_000 {
+            let mut x = [(2.0 * PI * 250.0 * i as f32 / SR).sin(); 2];
+            f.process(&mut x, 0.3, 0.0, 0.0, 0.5, SR);
+            if i > 4_800 {
+                peak = peak.max(x[0].abs());
+            }
+        }
+        assert!(peak < 0.01, "peak {peak}");
     }
 
     #[test]

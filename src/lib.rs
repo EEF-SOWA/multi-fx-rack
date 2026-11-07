@@ -16,7 +16,7 @@ const REPEAT_FADE_MS: f32 = 4.0;
 
 /// Serial chain: Amp -> Tube -> Dual Triode -> Drive -> Comp -> Tape -> Clipper -> Filter ->
 /// Granulizer -> Beat Repeat -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer ->
-/// Chorus -> Phaser -> Bitcrusher -> Widener -> Output.
+/// Chorus -> Flanger -> Phaser -> Bitcrusher -> Widener -> Output.
 pub struct MultiFxRack {
     params: Arc<RackParams>,
     sample_rate: f32,
@@ -31,6 +31,7 @@ pub struct MultiFxRack {
     slap: fx::Slap,
     gated: fx::GatedReverb,
     chorus: extra::Chorus,
+    flanger: extra::Flanger,
     phaser: extra::Phaser,
     crush: extra::Bitcrusher,
     widener: extra::Widener,
@@ -48,6 +49,7 @@ struct Ramps {
     delay: fx::Ramp,
     shimmer: fx::Ramp,
     chorus: fx::Ramp,
+    flanger: fx::Ramp,
     phaser: fx::Ramp,
     crush: fx::Ramp,
     widen: fx::Ramp,
@@ -66,6 +68,7 @@ impl Ramps {
             delay: r(),
             shimmer: r(),
             chorus: r(),
+            flanger: r(),
             phaser: r(),
             crush: r(),
             widen: r(),
@@ -75,7 +78,7 @@ impl Ramps {
 
 #[derive(Params)]
 pub struct RackParams {
-    #[persist = "editor-state-v3"]
+    #[persist = "editor-state-v4"]
     editor_state: Arc<EguiState>,
     #[nested(group = "Amp")]
     amp: AmpParams,
@@ -109,6 +112,8 @@ pub struct RackParams {
     shimmer: ShimmerParams,
     #[nested(group = "Chorus")]
     chorus: ChorusParams,
+    #[nested(group = "Flanger")]
+    flanger: FlangerParams,
     #[nested(group = "Phaser")]
     phaser: PhaserParams,
     #[nested(group = "Bitcrusher")]
@@ -347,6 +352,20 @@ struct ChorusParams {
 }
 
 #[derive(Params)]
+struct FlangerParams {
+    #[id = "fla_on"]
+    on: BoolParam,
+    #[id = "fla_rate"]
+    rate: FloatParam,
+    #[id = "fla_depth"]
+    depth: FloatParam,
+    #[id = "fla_fb"]
+    feedback: FloatParam,
+    #[id = "fla_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
 struct PhaserParams {
     #[id = "phs_on"]
     on: BoolParam,
@@ -445,7 +464,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(1260, 760),
+            editor_state: EguiState::from_size(1260, 880),
             amp: AmpParams {
                 on: BoolParam::new("Amp On", false),
                 gain: db_param("Gain", 18.0, 0.0, 40.0),
@@ -665,6 +684,36 @@ impl Default for RackParams {
                 depth: ms_param("Depth", 3.0, 0.5, 8.0),
                 mix: percent_param("Mix", 0.5),
             },
+            flanger: FlangerParams {
+                on: BoolParam::new("Flanger On", false),
+                rate: FloatParam::new(
+                    "Rate",
+                    0.3,
+                    FloatRange::Skewed {
+                        min: 0.05,
+                        max: 5.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" Hz")
+                .with_value_to_string(formatters::v2s_f32_rounded(2)),
+                depth: percent_param("Depth", 0.7),
+                // Capped at +-0.7 to keep the comb's resonance peak near 3x
+                feedback: FloatParam::new(
+                    "Feedback",
+                    0.5,
+                    FloatRange::Linear {
+                        min: -0.7,
+                        max: 0.7,
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+                mix: percent_param("Mix", 0.5),
+            },
             phaser: PhaserParams {
                 on: BoolParam::new("Phaser On", false),
                 rate: FloatParam::new(
@@ -729,6 +778,7 @@ impl Default for MultiFxRack {
             slap: fx::Slap::new(44_100.0),
             gated: fx::GatedReverb::new(44_100.0),
             chorus: extra::Chorus::new(44_100.0),
+            flanger: extra::Flanger::new(44_100.0),
             phaser: extra::Phaser::new(44_100.0),
             crush: extra::Bitcrusher::new(44_100.0),
             widener: extra::Widener::new(44_100.0),
@@ -815,7 +865,7 @@ impl Group {
     }
 }
 
-pub const CHAIN: [(&str, Group); 20] = [
+pub const CHAIN: [(&str, Group); 21] = [
     ("AMP", Group::Tone),
     ("TUBE", Group::Sat),
     ("DUAL TRIODE", Group::Sat),
@@ -832,20 +882,21 @@ pub const CHAIN: [(&str, Group); 20] = [
     ("GATED VERB", Group::Dyn),
     ("SHIMMER", Group::Time),
     ("CHORUS", Group::Time),
+    ("FLANGER", Group::Time),
     ("PHASER", Group::Time),
     ("BITCRUSH", Group::Sat),
     ("WIDENER", Group::Tone),
     ("OUTPUT", Group::Out),
 ];
 
-const OUTPUT_INDEX: usize = 19;
+const OUTPUT_INDEX: usize = 20;
 
 const _: () = {
-    assert!(CHAIN.len() == 20);
+    assert!(CHAIN.len() == 21);
     assert!(matches!(CHAIN[OUTPUT_INDEX].1, Group::Out));
 };
 
-// Layout tokens (canvas 1260x760, lcd content 952x660)
+// Layout tokens (canvas 1260x880, lcd content 952x780)
 const CARD_W: f32 = 232.0;
 const CARD_H: f32 = 112.0;
 const CARD_GAP: f32 = 8.0;
@@ -869,7 +920,7 @@ const BADGE_W: f32 = 24.0;
 const BADGE_H: f32 = 14.0;
 const LED_SIZE: f32 = 4.0;
 const RAIL_SLOT_GAP: f32 = 4.0;
-const RAIL_SLOT_W: f32 = 43.8;
+const RAIL_SLOT_W: f32 = 41.52;
 
 /// Decorative GBA shell, triggers, D-pad, and buttons.
 fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
@@ -1652,9 +1703,10 @@ fn bypass_param(p: &RackParams, index: usize) -> Option<&BoolParam> {
         13 => Some(&p.gated.on),
         14 => Some(&p.shimmer.on),
         15 => Some(&p.chorus.on),
-        16 => Some(&p.phaser.on),
-        17 => Some(&p.crush.on),
-        18 => Some(&p.widener.on),
+        16 => Some(&p.flanger.on),
+        17 => Some(&p.phaser.on),
+        18 => Some(&p.crush.on),
+        19 => Some(&p.widener.on),
         _ => None,
     }
 }
@@ -1807,7 +1859,7 @@ impl Plugin for MultiFxRack {
                             egui::StrokeKind::Inside,
                         );
 
-                        // 1260x760 canvas -> lcd 968x676 -> content 952x660
+                        // 1260x880 canvas -> lcd 968x796 -> content 952x780
                         let content = lcd_rect.shrink(8.0_f32);
                         let focus: usize = ui.memory(|m| {
                             m.data
@@ -1828,7 +1880,7 @@ impl Plugin for MultiFxRack {
                                 painter.text(
                                     egui::pos2(header.left(), header.center().y),
                                     egui::Align2::LEFT_CENTER,
-                                    "20-SLOT STEREO FX ENGINE",
+                                    "21-SLOT STEREO FX ENGINE",
                                     egui::FontId::monospace(11.0),
                                     TEXT_2,
                                 );
@@ -1887,9 +1939,13 @@ impl Plugin for MultiFxRack {
                                 );
                                 let row_step = CARD_H + CARD_GAP;
 
-                                for row in 0..5 {
+                                for row in 0..6 {
                                     for col in 0..4 {
                                         let i = row * 4 + col;
+                                        // The last row is only partly filled
+                                        if i >= CHAIN.len() {
+                                            break;
+                                        }
                                         let (title, group) = CHAIN[i];
                                         let card_rect = egui::Rect::from_min_size(
                                             grid + egui::vec2(
@@ -1995,20 +2051,26 @@ impl Plugin for MultiFxRack {
                                                     a |= knob_at(ui, 2, &p.chorus.mix, setter, group, on);
                                                 }
                                                 16 => {
+                                                    a |= knob_at(ui, 0, &p.flanger.rate, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.flanger.depth, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.flanger.feedback, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.flanger.mix, setter, group, on);
+                                                }
+                                                17 => {
                                                     a |= knob_at(ui, 0, &p.phaser.rate, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.phaser.depth, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.phaser.feedback, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.phaser.mix, setter, group, on);
                                                 }
-                                                17 => {
+                                                18 => {
                                                     a |= knob_at(ui, 0, &p.crush.bits, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.crush.down, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.crush.mix, setter, group, on);
                                                 }
-                                                18 => {
+                                                19 => {
                                                     a |= knob_at(ui, 0, &p.widener.width, setter, group, on);
                                                 }
-                                                19 => {
+                                                20 => {
                                                     a |= knob_at(ui, 0, &p.output, setter, group, on);
                                                 }
                                                 _ => {}
@@ -2020,8 +2082,11 @@ impl Plugin for MultiFxRack {
                                 }
 
                                 // Flow triangles: only in the 3 column gaps of each row
-                                for row in 0..5 {
+                                for row in 0..6 {
                                     for col in 0..3 {
+                                        if row * 4 + col + 1 >= CHAIN.len() {
+                                            break;
+                                        }
                                         let cx = grid.x
                                             + (col + 1) as f32 * CARD_W
                                             + col as f32 * CARD_GAP
@@ -2041,13 +2106,13 @@ impl Plugin for MultiFxRack {
                                     }
                                 }
 
-                                // 20-slot chain rail
-                                let rail_top = grid.y + 5.0_f32 * row_step - CARD_GAP + RAIL_GAP;
+                                // 21-slot chain rail
+                                let rail_top = grid.y + 6.0_f32 * row_step - CARD_GAP + RAIL_GAP;
                                 let rail = egui::Rect::from_min_size(
                                     egui::pos2(content.left(), rail_top),
                                     egui::vec2(content.width(), RAIL_H),
                                 );
-                                for i in 0..20 {
+                                for i in 0..CHAIN.len() {
                                     let g = CHAIN[i].1;
                                     let slot = egui::Rect::from_min_size(
                                         egui::pos2(
@@ -2105,7 +2170,7 @@ impl Plugin for MultiFxRack {
                         // Wrap markers in the right shell margin
                         let grid_y = content.top() + HEADER_H + HEADER_GAP;
                         let row_step = CARD_H + CARD_GAP;
-                        for row in 1..5 {
+                        for row in 1..6 {
                             let y = grid_y + row as f32 * row_step - CARD_GAP * 0.5_f32;
                             ui.painter().text(
                                 egui::pos2(lcd_rect.right() + 14.0_f32, y),
@@ -2139,6 +2204,7 @@ impl Plugin for MultiFxRack {
         self.slap = fx::Slap::new(self.sample_rate);
         self.gated = fx::GatedReverb::new(self.sample_rate);
         self.chorus = extra::Chorus::new(self.sample_rate);
+        self.flanger = extra::Flanger::new(self.sample_rate);
         self.phaser = extra::Phaser::new(self.sample_rate);
         self.crush = extra::Bitcrusher::new(self.sample_rate);
         self.widener = extra::Widener::new(self.sample_rate);
@@ -2158,6 +2224,7 @@ impl Plugin for MultiFxRack {
         self.slap.reset();
         self.gated.reset();
         self.chorus.reset();
+        self.flanger.reset();
         self.phaser.reset();
         self.crush.reset();
         self.widener.reset();
@@ -2245,6 +2312,10 @@ impl Plugin for MultiFxRack {
             let cho_rate = p.chorus.rate.smoothed.next();
             let cho_depth = p.chorus.depth.smoothed.next();
             let cho_mix = p.chorus.mix.smoothed.next();
+            let fla_rate = p.flanger.rate.smoothed.next();
+            let fla_depth = p.flanger.depth.smoothed.next();
+            let fla_fb = p.flanger.feedback.smoothed.next();
+            let fla_mix = p.flanger.mix.smoothed.next();
             let phs_rate = p.phaser.rate.smoothed.next();
             let phs_depth = p.phaser.depth.smoothed.next();
             let phs_fb = p.phaser.feedback.smoothed.next();
@@ -2261,6 +2332,7 @@ impl Plugin for MultiFxRack {
             let slap_on = self.ramps.slap.next(p.slap.on.value());
             let gated_on = self.ramps.gated.next(p.gated.on.value());
             let chorus_on = self.ramps.chorus.next(p.chorus.on.value());
+            let flanger_on = self.ramps.flanger.next(p.flanger.on.value());
             let phaser_on = self.ramps.phaser.next(p.phaser.on.value());
             let crush_on = self.ramps.crush.next(p.crush.on.value());
             let widen_on = self.ramps.widen.next(p.widener.on.value());
@@ -2341,6 +2413,16 @@ impl Plugin for MultiFxRack {
                 self.chorus
                     .process(&mut x, cho_rate, cho_depth, cho_mix * chorus_on, sr);
             }
+            if flanger_on > 0.0 {
+                self.flanger.process(
+                    &mut x,
+                    fla_rate,
+                    fla_depth,
+                    fla_fb,
+                    fla_mix * flanger_on,
+                    sr,
+                );
+            }
             if phaser_on > 0.0 {
                 self.phaser
                     .process(&mut x, phs_rate, phs_depth, phs_fb, phs_mix * phaser_on, sr);
@@ -2382,6 +2464,9 @@ impl Plugin for MultiFxRack {
             if self.ramps.chorus.ended() {
                 self.chorus.reset();
             }
+            if self.ramps.flanger.ended() {
+                self.flanger.reset();
+            }
             if self.ramps.phaser.ended() {
                 self.phaser.reset();
             }
@@ -2414,7 +2499,7 @@ fn input_frame(mut samples: impl Iterator<Item = f32>) -> fx::Frame {
 impl ClapPlugin for MultiFxRack {
     const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("20-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer, chorus, phaser, bitcrusher, widener");
+        Some("21-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer, chorus, flanger, phaser, bitcrusher, widener");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[

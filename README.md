@@ -1,7 +1,7 @@
 # Multi FX Rack
 
-nih-plug (Rust) 20-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
-Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Phaser →
+nih-plug (Rust) 21-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
+Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Flanger → Phaser →
 Bitcrusher → Widener → Output.
 CLAP / VST3 / standalone, GBA-style egui GUI.
 
@@ -41,6 +41,7 @@ state handling, not this plugin.
 - Delay lines use 4-point Hermite interpolation. Delay time is smoothed (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.
 - Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
+- Flanger: 0.5-8 ms swept delay with feedback from -70% to +70% (negative moves the comb peaks onto its notches).
 - Phaser: 4 allpass stages per channel, feedback capped at 70%.
 - Bitcrusher: 2–16 bit, 1–32x sample-hold, intentionally aliasing.
 - Widener: mid/side width 0–200%.
