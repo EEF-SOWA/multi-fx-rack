@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<!--
+================================================================================
+ DESIGN SYSTEM : "Warp Hybrid" — Linear 8px grid + luminance hierarchy,
+                 NVIDIA LED state encoding (partial), GBA shell tonality
+ PHASE        : Phase 3 — intermediate VALIDATION artefact (not the deliverable)
+ TARGET       : Rust / egui port. Fixed 1260x640 canvas. No responsive resize.
+ FILE         : docs/ui-redesign-prototype.html  (fully self-contained / offline)
+ CHAIN RULE  : single source of truth = CHAIN[16]; slot = i -> row=i/4, col=i%4
+ ENCODING    : color = group (static) / number = chain order / luminance+border
+               +LED = ON/BYPASS (dynamic) / arrow = direction
+================================================================================
+-->
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1260, initial-scale=1">
+<title>Multi FX Rack — UI Redesign / Validation Prototype</title>
+<style>
+/* ===========================================================================
+   1. DESIGN TOKENS  (Phase 2 — verbatim)
+   =========================================================================== */
+:root{
+  /* Shell : high-chroma #5A4FCF demoted to low-chroma -> hierarchy inversion fixed */
+  --SHELL_BG:      #3B3566;
+  --SHELL_DARK:    #262144;
+  --SHELL_LIGHT:   #4F4780;
+  --BEZEL:         #22212D;
+  --BEZEL_BORDER:  #13121A;
+  --LCD_BG:        #0B1C17;
+  --LCD_RIM:       #244D3F;
+  --LCD_PAD:       8px;
+
+  /* Cards */
+  --CARD_ON:       #16352A;
+  --CARD_OFF:      #0C1712;
+  --CARD_HOVER:    #1A3B2F;
+  --BORDER_OFF:    #1B332A;
+  --BORDER_HOVER:  #2F6352;
+  --FOCUS:         #DFF5E9;
+
+  /* Knob */
+  --KNOB_WELL:     #091813;
+  --KNOB_BODY:     #1E3E33;
+  --KNOB_BORDER:   #2F6352;
+  --KNOB_TRACK:    #1B3A30;
+
+  /* Text — 3 levels, all full opacity. 9px x opacity .35 is RETIRED. */
+  --TEXT_1:        #DFF5E9;   /* values / order numbers / titles / ACTIVE */
+  --TEXT_2:        #A8CDBB;   /* labels / headers */
+  --TEXT_3:        #74A894;   /* meta / BYPASS secondary — lifted for AA on every bg */
+  --ON_ACCENT:     #0B1C17;   /* ink on bright group fills (WCAG AA, see report) */
+
+  /* Signal / utility */
+  --FLOW:          #4A7A66;
+  --PEAK:          #FF5A5F;
+  --POWER_LED_ON:  #3DF05A;
+  --WM_A:          #D2D8EB;
+  --WM_B:          #3E8FF7;
+
+  /* Metrics */
+  --CARD_W:  232px;  --CARD_H: 112px;  --CARD_GAP: 8px;
+  --SLOT_W:  40px;   --SLOT_GAP: 4px;  --RAIL_SLOT: 55.75px;
+
+  --MONO: ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+/* Semantic accent groups — 5 families replacing 12 loose accent colors */
+/* set per element via inline --g / --gdim */
+
+/* ===========================================================================
+   2. RESET / FIXED STAGE
+   =========================================================================== */
+*{ box-sizing:border-box; margin:0; padding:0; }
+html,body{ width:1260px; height:640px; min-width:1260px; min-height:640px; }
+body{
+  background:#171520; color:var(--TEXT_1);
+  font-family:var(--MONO);
+  display:grid; place-items:center;
+  overflow:auto;
+  -webkit-font-smoothing:antialiased;
+}
+button{ font-family:inherit; cursor:pointer; }
+/* no blanket outline:none — every focusable control below declares its own
+   :focus-visible ring, so keyboard focus never depends on JS */
+button:focus-visible{ outline:2px solid var(--FOCUS); outline-offset:0; }
+
+.stage{ width:1260px; height:640px; position:relative; }
+
+/* ===========================================================================
+   3. SHELL  (1260 x 640, GBA tone retained, decoration demoted)
+   =========================================================================== */
+.shell{
+  position:absolute; inset:0;
+  background:var(--SHELL_BG);
+  border-radius:26px;
+  box-shadow: inset 0 2px 0 var(--SHELL_LIGHT),
+              inset 0 -3px 0 var(--SHELL_DARK),
+              0 0 0 2px var(--SHELL_DARK);
+}
+/* Bezel 992 x 580 at x=134,y=20 -> LCD content origin (154,40) */
+.bezel{
+  position:absolute; left:134px; top:20px; width:992px; height:580px;
+  background:var(--BEZEL); border-radius:10px;
+  box-shadow: 0 0 0 2px var(--BEZEL_BORDER), inset 0 1px 0 #302E3C;
+  display:flex; flex-direction:column; align-items:center;
+}
+.bezel__top,.bezel__bottom{
+  flex:0 0 12px; width:968px;
+  display:flex; align-items:center; justify-content:space-between;
+  font-size:10px; letter-spacing:.06em; color:var(--TEXT_3);
+  padding:0 4px;
+}
+.bezel__top{ color:var(--TEXT_2); }
+.power{ display:flex; align-items:center; gap:4px; }
+.power-led{ width:4px; height:4px; background:var(--POWER_LED_ON); box-shadow:0 0 3px var(--POWER_LED_ON); }
+.battery{ display:flex; align-items:center; gap:4px; }
+.battery i{ width:5px; height:4px; background:var(--POWER_LED_ON); display:block; }
+.bezel__bottom{ justify-content:center; gap:16px; }
+
+/* LCD 968 x 556 incl. 8px pad -> content 952 x 540 */
+.lcd{
+  flex:0 0 556px; width:968px; height:556px;
+  padding:var(--LCD_PAD);
+  background:var(--LCD_BG);
+  box-shadow: inset 0 0 0 2px var(--LCD_RIM);
+  border-radius:2px;
+  overflow:hidden;
+}
+.lcd__content{
+  width:952px; height:540px;
+  display:flex; flex-direction:column;
+  padding-bottom:4px;                 /* BOTTOM_PAD 4 */
+}
+/* 16 + 8 + 472 + 8 + 16 + 4 + 12 + 4 = 540 */
+
+/* ---- LCD header 16 --------------------------------------------------- */
+.lcd-header{ flex:0 0 16px; height:16px; display:flex; align-items:center; gap:16px; }
+.lcd-header__title{ font-size:11px; font-weight:700; color:var(--TEXT_2); letter-spacing:.04em; white-space:nowrap; }
+.lcd-header__grammar{ font-size:10px; color:var(--TEXT_3); white-space:nowrap; letter-spacing:.02em; }
+.legend{ margin-left:auto; display:flex; align-items:center; gap:8px; }
+.legend__chip{ display:flex; align-items:center; gap:4px; font-size:10px; color:var(--TEXT_2); white-space:nowrap; }
+.legend__chip i{ width:6px; height:6px; display:block; border-radius:1px; }
+
+/* ---- 4x4 card grid 472 ----------------------------------------------- */
+.grid{
+  flex:0 0 472px; height:472px; margin-top:8px;
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(4,232px);
+  grid-auto-rows:112px;
+  gap:8px;
+}
+.flow-layer{ position:absolute; inset:0; pointer-events:none; z-index:4; }
+.flow-arrow{ position:absolute; width:8px; height:8px; }
+
+/* ---- Card 232 x 112 -------------------------------------------------- */
+.card{
+  width:232px; height:112px;
+  position:relative;
+  border:2px solid var(--BORDER_OFF);
+  border-radius:2px;
+  background:var(--CARD_OFF);
+  outline:none;
+  transition:background-color .12s linear, border-color .12s linear;
+}
+.card.is-on { background:var(--CARD_ON);  border-color:var(--gdim); }
+.card.is-byp{ background:var(--CARD_OFF); border-color:var(--BORDER_OFF); }
+.card:hover { background:var(--CARD_HOVER); border-color:var(--BORDER_HOVER); }
+.card.is-focus{
+  background:var(--CARD_ON);
+  border-color:var(--g);
+  outline:2px solid var(--FOCUS); outline-offset:0;
+  box-shadow: inset 0 0 0 1px var(--g);
+  z-index:5;
+}
+/* JS-independent ring: if the script never runs, keyboard focus is still visible */
+.card:focus-visible{
+  border-color:var(--g);
+  outline:2px solid var(--FOCUS); outline-offset:0;
+  box-shadow: inset 0 0 0 1px var(--g);
+  z-index:5;
+}
+.card.is-active{ background:var(--CARD_ON); border-color:var(--g); z-index:6; }
+
+/* 2px group strip at very top; 3px while dragging */
+.card__strip{ position:absolute; left:0; right:0; top:0; height:2px; background:var(--gdim); z-index:2; }
+.card.is-on .card__strip,
+.card.is-active .card__strip{ background:var(--g); }
+.card.is-active .card__strip{ height:3px; }
+
+/* 2 + 6 + [16 + 16 + 64] + 6 + 2 = 112 */
+.card__body{ height:100%; padding:6px; display:flex; flex-direction:column; }
+
+/* -- badge strip 16 -- */
+.card__badges{ flex:0 0 16px; height:16px; display:flex; align-items:center; gap:4px; }
+.seq{
+  width:24px; height:14px; flex:0 0 24px;
+  display:flex; align-items:center; justify-content:center;
+  font-size:11px; font-weight:700; line-height:1; letter-spacing:0;
+  border-radius:1px;
+}
+.card.is-on  .seq{ background:var(--g);    color:var(--ON_ACCENT); border:1px solid var(--g); }
+.card.is-byp .seq{ background:transparent; color:var(--TEXT_3);   border:1px solid var(--TEXT_3); }
+.card:hover  .seq,
+.card.is-focus .seq,
+.card.is-active .seq{ background:var(--g); color:var(--ON_ACCENT); border-color:var(--g); }
+
+.grp{ font-size:10px; color:var(--TEXT_2); letter-spacing:.04em; white-space:nowrap; }
+.out-chip{
+  font-size:10px; font-weight:700; color:var(--ON_ACCENT);
+  background:var(--g); border-radius:1px; padding:0 3px; line-height:14px;
+}
+.spacer{ flex:1 1 auto; }
+.led{ width:4px; height:4px; flex:0 0 4px; border:1px solid var(--TEXT_3); background:transparent; }
+.card.is-on .led,
+.card.is-focus .led,
+.card.is-active .led{ background:var(--g); border-color:var(--g); }
+.card.is-active .led{ filter:brightness(1.45); }   /* steady brightening, NO blink */
+.toggle{
+  width:24px; height:14px; flex:0 0 24px;
+  font-size:10px; font-weight:700; line-height:1;
+  border-radius:1px; padding:0;
+  display:flex; align-items:center; justify-content:center;
+}
+.card.is-on  .toggle{ background:var(--g); color:var(--ON_ACCENT); border:1px solid var(--g); }
+.card.is-byp .toggle{ background:transparent; color:var(--TEXT_3); border:1px solid var(--BORDER_OFF); }
+.card.is-byp .toggle:hover{ border-color:var(--BORDER_HOVER); color:var(--TEXT_2); }
+.toggle:focus-visible{ outline:1px solid var(--FOCUS); outline-offset:1px; }
+/* 16 OUTPUT has no bypass (bare FloatParam in RackParams): non-interactive badge.
+   Selector must outrank .card.is-on .toggle so it never reads as a button. */
+.card .toggle--fixed,
+.card.is-on .toggle--fixed,
+.card.is-byp .toggle--fixed{
+  cursor:default; background:transparent; color:var(--g);
+  border:1px dashed var(--gdim); pointer-events:none;
+}
+
+/* -- title 16 -- */
+.card__header{ flex:0 0 16px; height:16px; display:flex; align-items:center; }
+.card__title{ font-size:12px; font-weight:700; line-height:1; letter-spacing:.02em; white-space:nowrap; }
+.card.is-on .card__title{ color:var(--TEXT_1); }
+.card.is-byp .card__title{ color:var(--TEXT_2); }
+.card:hover .card__title,
+.card.is-focus .card__title,
+.card.is-active .card__title{ color:var(--TEXT_1); }
+
+/* -- knob area 64 : FIVE fixed 40px slots, 4px gaps = 216 ------------- */
+.card__knobs{
+  flex:0 0 64px; height:64px;
+  display:grid; grid-template-columns:repeat(5,40px); gap:4px;
+}
+.slot{ min-width:0; }
+.slot[data-span="2"]{ grid-column:span 2; }
+.slot[data-span="3"]{ grid-column:span 3; }
+.slot--empty{ /* intentionally left blank — never shrink the card, never enlarge knobs */ }
+
+.slot--knob{ display:flex; flex-direction:column; align-items:center; }
+.knob__face{ width:36px; height:36px; display:block; cursor:ns-resize; touch-action:none; outline:none; }
+.knob__face:focus-visible{ box-shadow:0 0 0 1px var(--FOCUS); border-radius:50%; }
+.knob__label{ font-size:10px; line-height:12px; color:var(--TEXT_2); white-space:nowrap; letter-spacing:-.3px; }
+/* 11px value inside a fixed 40px slot: no space before unit + tight tracking
+   keeps even "-30.0dB" (7 glyphs) inside 4px inter-slot gaps without collision */
+.knob__value{ font-size:11px; line-height:13px; color:var(--TEXT_1); white-space:nowrap; letter-spacing:-.9px; }
+/* only 7-glyph values (e.g. -30.0dB / 250.0ms) need extra tracking so two
+   adjacent long values never merge across the 4px slot gap */
+.knob__value.is-long{ letter-spacing:-1.35px; }
+
+/* discrete params -> SEGMENT buttons, never a continuous knob */
+.slot--seg{ display:flex; flex-direction:column; gap:3px; justify-content:flex-start; padding-top:6px; }
+.seg__label{ font-size:10px; line-height:12px; color:var(--TEXT_2); white-space:nowrap; }
+.seg__row{ display:grid; gap:2px; height:18px; }
+.seg__btn{
+  font-size:10px; line-height:1; padding:0; border-radius:1px;
+  background:var(--CARD_OFF); color:var(--TEXT_2);
+  border:1px solid var(--BORDER_OFF);
+}
+.seg__btn:hover{ border-color:var(--BORDER_HOVER); color:var(--TEXT_1); }
+.seg__btn.is-selected{ background:var(--g); color:var(--ON_ACCENT); border-color:var(--g); font-weight:700; }
+.seg__btn:focus-visible{ outline:1px solid var(--FOCUS); outline-offset:1px; }
+.seg__mode{ font-size:10px; line-height:12px; color:var(--TEXT_3); letter-spacing:.04em; }
+
+/* mini stereo meter (also inside 16 OUTPUT) */
+.slot--meter{ display:flex; flex-direction:column; justify-content:flex-end; gap:4px; padding-bottom:2px; }
+.meter__cap{ font-size:10px; color:var(--TEXT_3); letter-spacing:.06em; }
+.meter__bar{ display:flex; gap:2px; height:4px; align-items:center; }
+.meter__bar i{ flex:1 1 auto; height:4px; background:var(--LCD_RIM); display:block; }
+.meter__bar i.lit{ background:var(--POWER_LED_ON); }
+.meter__bar i.warn{ background:var(--PEAK); }
+.meter__val{ font-size:10px; color:var(--TEXT_2); }
+
+/* ---- bottom chain rail 16 -------------------------------------------- */
+.rail{
+  flex:0 0 16px; height:16px; margin-top:8px;
+  display:grid; grid-template-columns:repeat(16,1fr); gap:4px;
+  position:relative;
+}
+.rail-slot{
+  height:16px; width:100%; padding:0; border:none; border-radius:1px;
+  font-size:10px; font-weight:700; line-height:1; letter-spacing:.02em;
+  display:flex; align-items:center; justify-content:center;
+  position:relative; white-space:nowrap;
+}
+.rail-slot.is-on { background:var(--g); color:var(--ON_ACCENT); }
+.rail-slot.is-byp{ background:var(--BORDER_OFF); color:var(--TEXT_2); }
+.rail-slot:hover{ box-shadow: inset 0 0 0 1px var(--BORDER_HOVER); }
+/* JS-independent keyboard ring (works even if the script never runs) */
+.rail-slot:focus-visible{ outline:2px solid var(--FOCUS); outline-offset:0; z-index:3; }
+.rail-slot.is-focus{ outline:2px solid var(--FOCUS); outline-offset:0; z-index:3; }
+/* last slot : OUT label + #3DF05A, keeps chain legible regardless of state */
+.rail-slot--out{
+  background:var(--CARD_OFF) !important;
+  box-shadow: inset 0 -3px 0 #1B332A;
+  color:var(--TEXT_1) !important;
+  border:1px solid var(--gdim);
+}
+.rail-slot--out.is-on{ box-shadow: inset 0 -3px 0 #3DF05A; }
+.rail-slot--out b{ color:#3DF05A; font-weight:700; }
+.rail-slot__sep{
+  position:absolute; left:-3px; top:0; width:1px; height:16px;
+  background:var(--FLOW); display:block;
+}
+
+/* ---- stereo meter strip 12 ------------------------------------------- */
+.meter-strip{
+  flex:0 0 12px; height:12px; margin-top:4px;
+  display:flex; align-items:center; gap:8px;
+  font-size:10px; color:var(--TEXT_3);
+}
+.meter-strip .chan{ color:var(--TEXT_2); font-weight:700; }
+.meter-strip .bar{ display:flex; gap:2px; width:200px; height:4px; }
+.meter-strip .bar i{ flex:1 1 auto; height:4px; background:var(--LCD_RIM); display:block; }
+.meter-strip .bar i.lit{ background:var(--POWER_LED_ON); }
+.meter-strip .bar i.warn{ background:var(--PEAK); }
+.meter-strip .peak-tick{ width:2px; height:4px; background:var(--PEAK); display:block; }
+.meter-strip .peak-label{ margin-left:auto; color:var(--TEXT_3); }
+
+/* ---- shell right margin : row-wrap markers --------------------------- */
+.wrap-marker{
+  position:absolute; left:1136px; width:110px; height:12px;
+  display:flex; align-items:center; gap:4px;
+  font-size:10px; color:var(--TEXT_2); white-space:nowrap;
+}
+.wrap-marker::before{
+  content:""; position:absolute; left:-30px; top:6px;
+  width:26px; height:1px; background:var(--FLOW);
+}
+
+/* ---- demoted decoration (Q2: smaller area, lower hierarchy) --------- */
+.dpad{ position:absolute; left:44px; top:288px; width:40px; height:40px; opacity:1; }
+.dpad i{ position:absolute; width:13px; height:13px; background:var(--SHELL_DARK); border-radius:2px; display:block; }
+.dpad i:nth-child(1){ left:13px; top:0; }
+.dpad i:nth-child(2){ left:13px; top:13px; }
+.dpad i:nth-child(3){ left:0;   top:13px; }
+.dpad i:nth-child(4){ left:26px; top:13px; }
+.dpad i:nth-child(5){ left:13px; top:26px; }
+.side-buttons{ position:absolute; right:44px; top:300px; display:flex; flex-direction:column; gap:12px; }
+.side-buttons i{ width:18px; height:18px; border-radius:50%; background:var(--SHELL_DARK); display:block; }
+.deco-note{ position:absolute; left:40px; top:340px; font-size:10px; color:var(--SHELL_LIGHT); letter-spacing:.08em; }
+
+.wordmark{
+  position:absolute; left:0; right:0; bottom:12px;
+  text-align:center; font-size:12px; font-weight:700; letter-spacing:.10em;
+  color:var(--WM_A);
+}
+.wordmark b{ color:var(--WM_B); font-weight:700; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="shell">
+
+    <!-- demoted GBA decoration -->
+    <div class="dpad" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="deco-note" aria-hidden="true">D-PAD</div>
+    <div class="side-buttons" aria-hidden="true"><i></i><i></i></div>
+
+    <!-- row wrap markers : DERIVED from CHAIN (row starts 05 / 09 / 13) -->
+    <div id="wrapMarkers"></div>
+
+    <div class="bezel">
+      <div class="bezel__top">
+        <span class="power"><i class="power-led"></i>POWER</span>
+        <span class="battery">BATTERY <i></i><i></i><i></i><i></i></span>
+      </div>
+
+      <div class="lcd">
+        <div class="lcd__content">
+
+          <!-- HEADER 16 -->
+          <div class="lcd-header">
+            <span class="lcd-header__title">16-SLOT STEREO FX ENGINE</span>
+            <span class="lcd-header__grammar">COLOR=GROUP &middot; NUM=ORDER &middot; LEVEL=STATE &middot; &#9654;=FLOW</span>
+            <span class="legend" id="legend"></span>
+          </div>
+
+          <!-- GRID 472 : 4 x 4, all slots 232x112 -->
+          <div class="grid" id="grid">
+            <div class="flow-layer" id="flowLayer"></div>
+          </div>
+
+          <!-- RAIL 16 -->
+          <div class="rail" id="rail"></div>
+
+          <!-- METER 12 -->
+          <div class="meter-strip">
+            <span class="chan">L</span><span class="bar" id="meterL"></span>
+            <span class="chan">R</span><span class="bar" id="meterR"></span>
+            <span class="peak-tick"></span><span>PEAK</span>
+            <span class="peak-label">&mdash; dB &nbsp;/&nbsp; PLACEHOLDER (NO AUDIO)</span>
+          </div>
+
+        </div>
+      </div>
+
+      <div class="bezel__bottom"><span>SELECT</span><span>START</span></div>
+    </div>
+
+    <div class="wordmark">MULTI FX <b>ADVANCE</b></div>
+  </div>
+</div>
+
+<script>
+/* ===========================================================================
+   4. DESIGN TOKENS mirrored for JS-driven rendering (egui port reference)
+   =========================================================================== */
+const GROUPS = {
+  TONE: { color:'#3DD6FF', dim:'#248099' },  /* 01 AMP, 08 FILTER */
+  SAT:  { color:'#FFB347', dim:'#996B2B' },  /* 02,03,04,06,07 */
+  DYN:  { color:'#B8F05A', dim:'#6E9036' },  /* 05,10,14 */
+  TIME: { color:'#B07CFF', dim:'#6A4A99' },  /* 09,11,12,13,15 */
+  OUT:  { color:'#3DF05A', dim:'#249036' }   /* 16 OUTPUT */
+};
+const GROUP_ORDER = ['TONE','SAT','DYN','TIME','OUT'];
+
+/* Parameter factories ------------------------------------------------------
+   id   : the REAL nih-plug `#[id = "..."]` from src/lib.rs — 1:1 port mapping.
+   label: display string only (abbreviated where 40px can't hold the full name).
+   knob : continuous, v is NORMALISED 0..1. drag sensitivity 0.005 / px.
+   seg  : discrete -> segment buttons (NO continuous knob).
+   meter: static placeholder, no fabricated level data.
+   span : number of the FIVE fixed 40px slots consumed. Sum is always 5.
+--------------------------------------------------------------------------- */
+const knob = (id,label,min,max,def,dec,unit,scale=1)=>({
+  type:'knob', id, label, min, max, def, dec, unit, scale, span:1,
+  v:(def-min)/(max-min), v0:(def-min)/(max-min)
+});
+const seg  = (id,label,options,def,span=2)=>({ type:'seg', id, label, options, idx:def, span });
+const meter= (span=2)=>({ type:'meter', span });
+const empty= ()=>({ type:'empty', span:1 });
+function fill5(params){
+  let n = params.reduce((s,p)=>s+p.span,0);
+  while(n<5){ params.push(empty()); n++; }
+  return params;
+}
+/* percent_param(): native 0..max, displayed as integer % (native is a 0..1 gain) */
+const pct = (id,label,def,max=1)=>
+  knob(id,label,0,max,def,0,' %',100);
+
+/* ===========================================================================
+   5. CHAIN — SINGLE SOURCE OF TRUTH (16 entries, order = signal order)
+      Screen slot is derived ONLY from i: row = Math.floor(i/4), col = i%4.
+      16 OUTPUT therefore lands at row 3 / col 3 (bottom-right).
+      Parameter ids/ranges/defaults mirror src/lib.rs RackParams::default().
+      50 parameters total: 49 continuous knobs + 1 EnumParam (Division).
+   =========================================================================== */
+const CHAIN = [
+  /* 01 */ { name:'AMP', group:'TONE', params: fill5([
+      knob('amp_gain','Gain',0,40,18.0,1,' dB'),
+      knob('amp_bass','Bass',-12,12,0.0,1,' dB'),
+      knob('amp_mid','Mid',-12,12,0.0,1,' dB'),
+      knob('amp_treble','Treble',-12,12,0.0,1,' dB'),
+      knob('amp_level','Level',-30,12,0.0,2,' dB') ]) },
+  /* 02 */ { name:'TUBE', group:'SAT', params: fill5([
+      knob('tube_drive','Drive',0,24,6.0,1,' dB'),
+      knob('tube_bias','Bias',0,0.6,0.25,2,''),
+      pct('tube_mix','Mix',1.0) ]) },
+  /* 03 */ { name:'DUAL TRIODE', group:'SAT', params: fill5([
+      knob('tri_drive','Drive',0,30,12.0,1,' dB'),
+      knob('tri_bias','Bias',0,0.6,0.3,2,''),
+      knob('tri_tone','Tone',1000,12000,6000.0,1,' kHz',0.001) ]) },
+  /* 04 */ { name:'DRIVE', group:'SAT', params: fill5([
+      knob('drive','Drive',0,36,0.0,2,' dB') ]) },          /* 1 knob + 4 empty */
+  /* 05 */ { name:'COMP', group:'DYN', params: fill5([
+      knob('comp_thr','Thresh',-60,0,-18.0,1,' dB'),
+      knob('comp_ratio','Ratio',1,20,4.0,1,''),
+      knob('comp_atk','Attack',0.1,100,10.0,1,' ms'),
+      knob('comp_rel','Release',10,1000,120.0,1,' ms'),
+      knob('comp_makeup','Makeup',0,24,0.0,1,' dB') ]) },
+  /* 06 */ { name:'TAPE', group:'SAT', params: fill5([
+      knob('tape_drive','Drive',0,24,6.0,1,' dB'),
+      pct('tape_squash','Squash',0.4),
+      pct('tape_age','Age',0.3),
+      pct('tape_mix','Mix',1.0) ]) },
+  /* 07 */ { name:'CLIPPER', group:'SAT', params: fill5([
+      knob('clip_ceil','Ceiling',-24,0,0.0,2,' dB') ]) },    /* ClipperParams = ceiling only */
+  /* 08 */ { name:'FILTER', group:'TONE', params: fill5([
+      knob('cutoff','Cutoff',20,20000,20000,2,' kHz',0.001),
+      knob('res','Reso',0.5,10,0.707,2,'') ]) },              /* FilterParams = cutoff/resonance only */
+  /* 09 */ { name:'GRANULIZER', group:'TIME', params: fill5([
+      knob('grn_size','Size',10,200,80,0,' ms'),
+      knob('grn_density','Density',1,60,15.0,1,' /s'),
+      knob('grn_spray','Spray',0,1000,100,0,' ms'),
+      knob('grn_pitch','Pitch',-12,12,0,0,' st'),
+      pct('grn_mix','Mix',0.5) ]) },
+  /* 10 */ { name:'BEAT REPEAT', group:'DYN', params: fill5([
+      seg('rpt_div','Division',['1/4','1/8','1/16','1/32'],2,3),  /* EnumParam<Division> */
+      pct('rpt_mix','Mix',1.0) ]) },
+  /* 11 */ { name:'DOUBLER', group:'TIME', params: fill5([
+      knob('dbl_time','Time',5,40,18.0,1,' ms'),
+      knob('dbl_depth','Depth',0.1,5,1.5,1,' ms'),
+      pct('dbl_width','Width',1.0),
+      pct('dbl_mix','Mix',0.5) ]) },
+  /* 12 */ { name:'SLAP', group:'TIME', params: fill5([
+      knob('slap_time','Time',40,200,110.0,1,' ms'),
+      pct('slap_fb','Fdbk',0.15,0.6),
+      knob('slap_tone','Tone',1000,12000,4000.0,1,' kHz',0.001),
+      pct('slap_mix','Mix',0.35) ]) },
+  /* 13 */ { name:'DELAY', group:'TIME', params: fill5([
+      knob('dly_time','Time',1,2000,350,0,' ms'),
+      pct('dly_fb','Fdbk',0.35,0.95),
+      pct('dly_mix','Mix',0.3) ]) },
+  /* 14 */ { name:'GATED VERB', group:'DYN', params: fill5([
+      pct('gate_size','Size',0.9),
+      knob('gate_thr','Thresh',-60,0,-30.0,1,' dB'),
+      knob('gate_hold','Hold',50,800,250.0,1,' ms'),
+      pct('gate_mix','Mix',0.5) ]) },
+  /* 15 */ { name:'SHIMMER', group:'TIME', params: fill5([
+      pct('shm_decay','Decay',0.7),
+      pct('shm_amount','Shimmer',0.5),
+      pct('shm_mix','Mix',0.35) ]) },                         /* ShimmerParams = decay/amount/mix */
+  /* 16 */ { name:'OUTPUT', group:'OUT', bypassable:false, params: fill5([
+      knob('output','Output',-30,12,0.0,2,' dB'),
+      empty(), empty(), meter(2) ]) }                         /* RackParams.output is a bare FloatParam */
+];
+
+/* Only `drive.on` (lib.rs:482) and `filter.on` (lib.rs:490) default to true.
+   The reference screenshot's check marks are exactly DRIVE + FILTER. */
+const onByDefault = ['DRIVE','FILTER'];
+const state = CHAIN.map(m =>
+  m.bypassable === false ? true : onByDefault.includes(m.name));
+let focusIndex = -1;
+let drag = null;
+const clamp = (v,a,b)=>Math.min(b,Math.max(a,v));
+const pad2 = i => String(i+1).padStart(2,'0');
+/* 40px fixed slot -> compact unit glyphs, no leading space, kHz shortened to k.
+   Full unit is still present in the parameter data (egui can show it in a tooltip). */
+const fmt = p => ((p.min + p.v*(p.max-p.min))*p.scale).toFixed(p.dec)
+               + (p.unit||'').trim().replace('kHz','k');
+/* numeric-only value in NATIVE units == same scale as aria-valuemin/max */
+const num = p => (p.min + p.v*(p.max-p.min)).toFixed(p.dec);
+
+/* ===========================================================================
+   6. RENDERERS
+   =========================================================================== */
+function knobSVG(p, mi, pi){
+  /* 36x36 face : well r18 / 270deg track / nine 3x3 pips at r12 / body 16x16 */
+  const R = 12, a0 = -135*Math.PI/180, sweep = 270*Math.PI/180;
+  let pips = '';
+  for(let k=0;k<9;k++){
+    const a = a0 + (k/8)*sweep;
+    const px = 18 + Math.sin(a)*R - 1.5, py = 18 - Math.cos(a)*R - 1.5;
+    pips += '<rect x="'+px.toFixed(2)+'" y="'+py.toFixed(2)+'" width="3" height="3" fill="#1B3A30"/>';
+  }
+  const ang = (-135 + p.v*270)*Math.PI/180;
+  const x2 = 18 + Math.sin(ang)*10, y2 = 18 - Math.cos(ang)*10;
+  return '<svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">'+
+    '<circle cx="18" cy="18" r="18" fill="#091813"/>'+
+    '<path d="M 7.39 28.61 A 15 15 0 1 1 28.61 28.61" fill="none" stroke="#1B3A30" stroke-width="2"/>'+
+    pips+
+    '<rect x="10" y="10" width="16" height="16" rx="2" fill="#1E3E33" stroke="#2F6352" stroke-width="1"/>'+
+    '<line class="knob__pointer" data-mi="'+mi+'" data-pi="'+pi+'" x1="18" y1="18" '+
+      'x2="'+x2.toFixed(2)+'" y2="'+y2.toFixed(2)+'" stroke="#248099" stroke-width="2" stroke-linecap="square"/>'+
+    '</svg>';
+}
+
+function barHTML(n, lit, warnAt){
+  let s='';
+  for(let k=0;k<n;k++){
+    const cls = k<lit ? 'lit' : (k===warnAt ? 'warn' : '');
+    s += '<i class="'+cls+'"></i>';
+  }
+  return s;
+}
+
+function slotHTML(p, mi, pi){
+  if(p.type==='empty') return '<div class="slot slot--empty" data-span="1" aria-hidden="true"></div>';
+  if(p.type==='knob'){
+    /* aria-valuenow = NUMBER ONLY (native units, same scale as min/max);
+       the unit-bearing display string goes to aria-valuetext */
+    return '<div class="slot slot--knob" data-span="1">'+
+      '<div class="knob__face" data-mi="'+mi+'" data-pi="'+pi+'" data-id="'+p.id+'" '+
+        'tabindex="0" role="slider" '+
+        'aria-label="'+CHAIN[mi].name+' '+p.label+'" '+
+        'aria-valuemin="'+p.min+'" aria-valuemax="'+p.max+'" '+
+        'aria-valuenow="'+num(p)+'" aria-valuetext="'+fmt(p)+'" '+
+        'title="drag / double-click to reset / arrow keys">'+knobSVG(p,mi,pi)+'</div>'+
+      '<div class="knob__label">'+p.label+'</div>'+
+      '<div class="knob__value'+(fmt(p).length>=7?' is-long':'')+'" id="kv-'+mi+'-'+pi+'">'+fmt(p)+'</div>'+
+    '</div>';
+  }
+  if(p.type==='seg'){
+    return '<div class="slot slot--seg" data-span="'+p.span+'" data-pi="'+pi+'" data-id="'+p.id+'">'+
+      '<div class="seg__label">'+p.label+'</div>'+
+      '<div class="seg__row" role="group" aria-label="'+CHAIN[mi].name+' '+p.label+'" '+
+        'style="grid-template-columns:repeat('+p.options.length+',1fr)">'+
+        p.options.map((o,k)=>'<button type="button" class="seg__btn'+(k===p.idx?' is-selected':'')+'" '+
+          'data-mi="'+mi+'" data-pi="'+pi+'" data-opt="'+k+'" tabindex="0" '+
+          'aria-pressed="'+(k===p.idx)+'">'+o+'</button>').join('')+
+      '</div>'+
+      '<div class="seg__mode">DISCRETE</div>'+
+    '</div>';
+  }
+  if(p.type==='meter'){
+    return '<div class="slot slot--meter" data-span="'+p.span+'">'+
+      '<div class="meter__cap">L / R</div>'+
+      '<div class="meter__bar">'+barHTML(12,0,-1)+'</div>'+
+      '<div class="meter__val">&mdash; dB</div>'+
+    '</div>';
+  }
+  return '';
+}
+
+function cardHTML(m, i){
+  const g = GROUPS[m.group];
+  const row = Math.floor(i/4), col = i%4;      /* ONLY derivation of screen slot */
+  const toggle = (m.bypassable === false)
+    ? '<span class="toggle toggle--fixed" role="img" '+
+        'aria-label="'+m.name+' has no bypass, always on">ON</span>'
+    : '<button type="button" class="toggle" data-mi="'+i+'" '+
+        'aria-pressed="'+state[i]+'" aria-label="toggle '+m.name+'">'+
+        (state[i]?'ON':'BYP')+'</button>';
+  return '<article class="card '+(state[i]?'is-on':'is-byp')+'" id="card-'+i+'" '+
+      'data-i="'+i+'" data-row="'+row+'" data-col="'+col+'" tabindex="0" role="group" '+
+      'aria-label="'+pad2(i)+' '+m.name+' '+m.group+'" '+
+      'style="--g:'+g.color+';--gdim:'+g.dim+'">'+
+    '<div class="card__strip"></div>'+
+    '<div class="card__body">'+
+      '<div class="card__badges">'+
+        '<span class="seq">'+pad2(i)+'</span>'+
+        (m.group==='OUT' ? '<span class="out-chip">OUT</span>' : '<span class="grp">'+m.group+'</span>')+
+        '<span class="spacer"></span>'+
+        '<span class="led" aria-hidden="true"></span>'+
+        toggle+
+      '</div>'+
+      '<div class="card__header"><h2 class="card__title">'+m.name+'</h2></div>'+
+      '<div class="card__knobs">'+m.params.map((p,pi)=>slotHTML(p,i,pi)).join('')+'</div>'+
+    '</div>'+
+  '</article>';
+}
+
+function railHTML(){
+  return CHAIN.map((m,i)=>{
+    const g = GROUPS[m.group];
+    const isOut = (m.group === 'OUT');                 /* derived, not index 15 */
+    /* column-wrap separators: every row start after the first, from geometry */
+    const sep = (i>0 && i%4===0) ? '<span class="rail-slot__sep"></span>' : '';
+    return '<button type="button" class="rail-slot '+(state[i]?'is-on':'is-byp')+
+      (isOut?' rail-slot--out':'')+'" data-i="'+i+'" '+
+      'style="--g:'+g.color+';--gdim:'+g.dim+'" '+
+      'aria-label="chain '+pad2(i)+' '+m.name+'">'+
+      '<span class="rail-slot__num">'+pad2(i)+(isOut?' <b>OUT</b>':'')+'</span>'+sep+'</button>';
+  }).join('');
+}
+
+/* Grid geometry — single place where the 8px grid is written down. */
+const CARD_W = 232, CARD_H = 112, CARD_GAP = 8, COLS = 4;
+const GRID_TOP = 64;   /* 40 (LCD content origin) + 16 header + 8 gap */
+
+/* Arrows are DERIVED from CHAIN: one per card that is not in the last column.
+   Reordering CHAIN therefore can never leave a stale arrow behind. */
+function flowArrowsHTML(){
+  let s='';
+  CHAIN.forEach((m,i)=>{
+    const row = Math.floor(i/COLS), col = i%COLS;
+    if(col === COLS-1) return;                       /* NO arrow at the end of a row */
+    const left = (col+1)*CARD_W + col*CARD_GAP;      /* left edge of the 8px gap */
+    const top  = row*(CARD_H+CARD_GAP) + CARD_H/2 - 4;
+    s += '<svg class="flow-arrow" style="left:'+left+'px;top:'+top+'px" '+
+         'viewBox="0 0 8 8" aria-hidden="true">'+
+         '<path d="M1 0 L7 4 L1 8 Z" fill="#4A7A66"/></svg>';
+  });
+  return s;
+}
+
+/* Row-wrap markers are DERIVED from CHAIN: one per row start after the first. */
+function wrapMarkersHTML(){
+  let s='';
+  for(let i=COLS; i<CHAIN.length; i+=COLS){
+    const row = Math.floor(i/COLS);
+    const top = GRID_TOP + row*(CARD_H+CARD_GAP) - CARD_GAP/2 - 6;
+    s += '<div class="wrap-marker" style="top:'+top+'px">&#8629; '+pad2(i)+'</div>';
+  }
+  return s;
+}
+
+/* ===========================================================================
+   7. BUILD
+   =========================================================================== */
+const gridEl = document.getElementById('grid');
+const railEl = document.getElementById('rail');
+
+/* group legend : color = group membership (static key, groups are interleaved) */
+document.getElementById('legend').innerHTML = GROUP_ORDER.map(k =>
+  '<span class="legend__chip"><i style="background:'+GROUPS[k].color+'"></i>'+k+'</span>'
+).join('');
+
+gridEl.insertAdjacentHTML('beforeend', CHAIN.map(cardHTML).join(''));
+document.getElementById('flowLayer').innerHTML = flowArrowsHTML();
+document.getElementById('wrapMarkers').innerHTML = wrapMarkersHTML();
+railEl.innerHTML = railHTML();
+/* 0 lit segments = honest placeholder (no audio, no invented level).
+   Visible segment grid uses LCD_RIM; PEAK marker is the separate red tick. */
+document.getElementById('meterL').innerHTML = barHTML(16,0,-1);
+document.getElementById('meterR').innerHTML = barHTML(16,0,-1);
+
+/* ===========================================================================
+   8. STATE APPLICATION — "draw OFF explicitly", never opacity
+   =========================================================================== */
+function applyState(i){
+  const m = CHAIN[i], g = GROUPS[m.group], on = state[i];
+  const card = document.getElementById('card-'+i);
+  card.classList.toggle('is-on', on);
+  card.classList.toggle('is-byp', !on);
+  const tg = card.querySelector('.toggle');
+  if(tg && m.bypassable !== false){                 /* OUTPUT badge is not a control */
+    tg.textContent = on ? 'ON' : 'BYP';
+    tg.setAttribute('aria-pressed', String(on));
+  }
+  /* brightness = dynamic state channel; hue stays the group's */
+  card.querySelectorAll('.knob__pointer').forEach(l => l.setAttribute('stroke', on ? g.color : g.dim));
+  card.querySelectorAll('.seg__btn').forEach(b => {
+    const sel = +b.dataset.opt === m.params[+b.dataset.pi].idx;
+    b.classList.toggle('is-selected', sel);
+    b.setAttribute('aria-pressed', String(sel));
+  });
+  const slot = railEl.children[i];
+  slot.classList.toggle('is-on', on);
+  slot.classList.toggle('is-byp', !on);
+}
+CHAIN.forEach((m,i)=>{ if(m.bypassable===false) state[i]=true; applyState(i); });
+
+function setFocus(i, focusCard){
+  focusIndex = i;
+  gridEl.querySelectorAll('.card').forEach(c => c.classList.toggle('is-focus', +c.dataset.i===i));
+  [...railEl.children].forEach(s => s.classList.toggle('is-focus', +s.dataset.i===i));
+  if(focusCard) document.getElementById('card-'+i).focus({preventScroll:true});
+}
+function toggle(i){
+  if(CHAIN[i].bypassable === false) return;         /* OUTPUT: no bypass exists */
+  state[i] = !state[i];
+  applyState(i);
+}
+
+function updateKnob(i, pi){
+  const p = CHAIN[i].params[pi];
+  const line = document.querySelector('#card-'+i+' .knob__pointer[data-pi="'+pi+'"]');
+  const ang = (-135 + p.v*270)*Math.PI/180;
+  if(line){
+    line.setAttribute('x2', (18+Math.sin(ang)*10).toFixed(2));
+    line.setAttribute('y2', (18-Math.cos(ang)*10).toFixed(2));
+  }
+  const txt = fmt(p);
+  const out = document.getElementById('kv-'+i+'-'+pi);
+  if(out){ out.textContent = txt; out.className = 'knob__value' + (txt.length>=7?' is-long':''); }
+  const face = document.querySelector('#card-'+i+' .knob__face[data-pi="'+pi+'"]');
+  if(face){
+    face.setAttribute('aria-valuenow', num(p));     /* NUMBER ONLY */
+    face.setAttribute('aria-valuetext', txt);       /* display string with unit */
+  }
+}
+
+/* ===========================================================================
+   9. INTERACTION
+   =========================================================================== */
+/* -- knob : vertical drag 0.005/px, double-click reset, ACTIVE state ------- */
+gridEl.addEventListener('pointerdown', e=>{
+  const face = e.target.closest('.knob__face');
+  if(!face) return;
+  const i = +face.dataset.mi, pi = +face.dataset.pi;
+  const p = CHAIN[i].params[pi];
+  if(p.type!=='knob') return;
+  drag = { i, pi, startY:e.clientY, startV:p.v };
+  try{ face.setPointerCapture(e.pointerId); }catch(_){}
+  document.getElementById('card-'+i).classList.add('is-active');
+  setFocus(i,false);
+  e.preventDefault();
+});
+gridEl.addEventListener('pointermove', e=>{
+  if(!drag) return;
+  const p = CHAIN[drag.i].params[drag.pi];
+  p.v = clamp(drag.startV - (e.clientY-drag.startY)*0.005, 0, 1);
+  updateKnob(drag.i, drag.pi);
+});
+function endDrag(){
+  if(!drag) return;
+  document.getElementById('card-'+drag.i).classList.remove('is-active');
+  drag = null;
+}
+window.addEventListener('pointerup', endDrag);
+window.addEventListener('pointercancel', endDrag);
+
+gridEl.addEventListener('dblclick', e=>{
+  const face = e.target.closest('.knob__face');
+  if(!face) return;
+  const i=+face.dataset.mi, pi=+face.dataset.pi, p=CHAIN[i].params[pi];
+  if(p.type!=='knob') return;
+  p.v = p.v0;
+  updateKnob(i,pi);
+});
+
+/* -- toggle badge / segment buttons / card click --------------------------- */
+gridEl.addEventListener('click', e=>{
+  const toggleBtn = e.target.closest('.toggle');
+  if(toggleBtn){ toggle(+toggleBtn.dataset.mi); setFocus(+toggleBtn.dataset.mi,false); return; }
+
+  const segBtn = e.target.closest('.seg__btn');
+  if(segBtn){
+    const i=+segBtn.dataset.mi, pi=+segBtn.dataset.pi, p=CHAIN[i].params[pi];
+    p.idx = +segBtn.dataset.opt;
+    applyState(i);
+    setFocus(i,false);
+    return;
+  }
+  const card = e.target.closest('.card');
+  if(card) setFocus(+card.dataset.i,false);
+});
+
+/* -- focus tracking -------------------------------------------------------- */
+gridEl.addEventListener('focusin', e=>{
+  const card = e.target.closest('.card');
+  if(card) setFocus(+card.dataset.i,false);
+});
+
+/* -- keyboard : Tab traversal, Enter/Space toggle, arrows fine-adjust ------ */
+gridEl.addEventListener('keydown', e=>{
+  const card = e.target.closest('.card');
+  if(!card) return;
+  const i = +card.dataset.i;
+  const face = e.target.closest('.knob__face');
+  const segBtn = e.target.closest('.seg__btn');
+
+  if((e.key==='Enter'||e.key===' ') && e.target===card){
+    e.preventDefault(); toggle(i); return;
+  }
+  const isArrow = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key);
+  if(!isArrow) return;
+  const up = (e.key==='ArrowUp'||e.key==='ArrowRight');
+  const step = e.shiftKey ? 0.005 : 0.02;
+
+  if(face){
+    const pi = +face.dataset.pi, p = CHAIN[i].params[pi];
+    if(p.type!=='knob') return;
+    e.preventDefault();
+    p.v = clamp(p.v + (up?step:-step), 0, 1);
+    updateKnob(i,pi);
+    return;
+  }
+  if(segBtn){
+    const pi = +segBtn.dataset.pi, p = CHAIN[i].params[pi];
+    if(p.type!=='seg') return;
+    e.preventDefault();
+    p.idx = clamp(p.idx + (up?1:-1), 0, p.options.length-1);
+    applyState(i);
+    const next = gridEl.querySelector('#card-'+i+' .seg__btn[data-pi="'+pi+'"][data-opt="'+p.idx+'"]');
+    if(next) next.focus({preventScroll:true});
+    return;
+  }
+  if(e.target===card){
+    /* card focused -> adjust its first continuous knob */
+    const pi = CHAIN[i].params.findIndex(p=>p.type==='knob');
+    if(pi<0) return;
+    e.preventDefault();
+    const p = CHAIN[i].params[pi];
+    p.v = clamp(p.v + (up?step:-step), 0, 1);
+    updateKnob(i,pi);
+  }
+});
+
+/* -- rail slot click moves focus to the matching card ---------------------- */
+railEl.addEventListener('click', e=>{
+  const slot = e.target.closest('.rail-slot');
+  if(!slot) return;
+  setFocus(+slot.dataset.i, true);
+});
+railEl.addEventListener('focusin', e=>{
+  const slot = e.target.closest('.rail-slot');
+  if(slot) setFocus(+slot.dataset.i,false);
+});
+railEl.addEventListener('keydown', e=>{
+  const slot = e.target.closest('.rail-slot');
+  if(!slot) return;
+  if(e.key==='Enter'||e.key===' '){ e.preventDefault(); setFocus(+slot.dataset.i,true); }
+});
+
+/* expose for egui-port verification from the console */
+window.__FXRACK__ = { CHAIN, GROUPS, state, applyState, setFocus, toggle, updateKnob };
+</script>
+</body>
+</html>

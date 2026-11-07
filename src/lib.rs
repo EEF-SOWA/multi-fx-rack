@@ -634,31 +634,158 @@ impl Default for MultiFxRack {
     }
 }
 
-const SHELL_BG: Color32 = Color32::from_rgb(0x5a, 0x4f, 0xcf);
-const SHELL_DARK: Color32 = Color32::from_rgb(0x3b, 0x2f, 0x8f);
-const SHELL_LIGHT: Color32 = Color32::from_rgb(0x76, 0x6b, 0xe8);
+// Shell / bezel — desaturated so the LCD owns the hierarchy
+const SHELL_BG: Color32 = Color32::from_rgb(0x3B, 0x35, 0x66);
+const SHELL_DARK: Color32 = Color32::from_rgb(0x26, 0x21, 0x44);
+const SHELL_LIGHT: Color32 = Color32::from_rgb(0x4F, 0x47, 0x80);
 const BTN_DARK: Color32 = Color32::from_rgb(0x27, 0x22, 0x36);
 const BTN_STROKE: Color32 = Color32::from_rgb(0x16, 0x13, 0x21);
-const BTN_FACE_A: Color32 = Color32::from_rgb(0x36, 0x2f, 0x4a);
-const BTN_FACE_B: Color32 = Color32::from_rgb(0x2f, 0x29, 0x40);
-const POWER_LED_ON: Color32 = Color32::from_rgb(0x3d, 0xf0, 0x5a);
-const POWER_LED_GLOW: Color32 = Color32::from_rgb(0x92, 0xff, 0xa5);
+const BTN_FACE_A: Color32 = Color32::from_rgb(0x36, 0x2F, 0x4A);
+const BTN_FACE_B: Color32 = Color32::from_rgb(0x2F, 0x29, 0x40);
+const POWER_LED_ON: Color32 = Color32::from_rgb(0x3D, 0xF0, 0x5A);
+const POWER_LED_GLOW: Color32 = Color32::from_rgb(0x92, 0xFF, 0xA5);
+const BEZEL_BG: Color32 = Color32::from_rgb(0x22, 0x21, 0x2D);
+const BEZEL_BORDER: Color32 = Color32::from_rgb(0x13, 0x12, 0x1A);
+const PANEL_FILL: Color32 = Color32::from_rgb(0x0C, 0x09, 0x17);
 
-const BEZEL_BG: Color32 = Color32::from_rgb(0x22, 0x21, 0x2d);
-const BEZEL_BORDER: Color32 = Color32::from_rgb(0x13, 0x12, 0x1a);
-const LCD_BG: Color32 = Color32::from_rgb(0x0e, 0x21, 0x1b);
-const LCD_CARD: Color32 = Color32::from_rgb(0x14, 0x2d, 0x25);
+// LCD surfaces
+const LCD_BG: Color32 = Color32::from_rgb(0x0B, 0x1C, 0x17);
+const CARD_ON: Color32 = Color32::from_rgb(0x16, 0x35, 0x2A);
+const CARD_OFF: Color32 = Color32::from_rgb(0x0C, 0x17, 0x12);
+const CARD_HOVER: Color32 = Color32::from_rgb(0x1A, 0x3B, 0x2F);
 const LCD_WELL: Color32 = Color32::from_rgb(0x09, 0x18, 0x13);
-const LCD_BORDER: Color32 = Color32::from_rgb(0x24, 0x4d, 0x3f);
-const TRACK: Color32 = Color32::from_rgb(0x1b, 0x3a, 0x30);
-const KNOB_BODY: Color32 = Color32::from_rgb(0x1e, 0x3e, 0x33);
-const KNOB_BORDER: Color32 = Color32::from_rgb(0x2f, 0x63, 0x52);
-const LCD_TEXT: Color32 = Color32::from_rgb(0xc2, 0xec, 0xda);
-const LCD_TEXT_DIM: Color32 = Color32::from_rgb(0x6e, 0x9f, 0x8d);
+const LCD_BORDER: Color32 = Color32::from_rgb(0x24, 0x4D, 0x3F);
+const BORDER_OFF: Color32 = Color32::from_rgb(0x1B, 0x33, 0x2A);
+const BORDER_HOVER: Color32 = Color32::from_rgb(0x2F, 0x63, 0x52);
+const TRACK: Color32 = Color32::from_rgb(0x1B, 0x3A, 0x30);
+const KNOB_BODY: Color32 = Color32::from_rgb(0x1E, 0x3E, 0x33);
+const KNOB_BORDER: Color32 = Color32::from_rgb(0x2F, 0x63, 0x52);
+const FLOW: Color32 = Color32::from_rgb(0x4A, 0x7A, 0x66);
+#[allow(dead_code)]
+const PEAK: Color32 = Color32::from_rgb(0xFF, 0x5A, 0x5F);
+
+// Text — 3 steps, all AA on CARD_ON/CARD_OFF/CARD_HOVER
+const TEXT_1: Color32 = Color32::from_rgb(0xDF, 0xF5, 0xE9);
+const TEXT_2: Color32 = Color32::from_rgb(0xA8, 0xCD, 0xBB);
+const TEXT_3: Color32 = Color32::from_rgb(0x74, 0xA8, 0x94);
+const FOCUS: Color32 = TEXT_1;
+const ON_INK: Color32 = Color32::from_rgb(0x0B, 0x1C, 0x17);
+
+// Semantic accents — 5 groups
+const GRP_TONE: Color32 = Color32::from_rgb(0x3D, 0xD6, 0xFF);
+const GRP_TONE_DIM: Color32 = Color32::from_rgb(0x24, 0x80, 0x99);
+const GRP_SAT: Color32 = Color32::from_rgb(0xFF, 0xB3, 0x47);
+const GRP_SAT_DIM: Color32 = Color32::from_rgb(0x99, 0x6B, 0x2B);
+const GRP_DYN: Color32 = Color32::from_rgb(0xB8, 0xF0, 0x5A);
+const GRP_DYN_DIM: Color32 = Color32::from_rgb(0x6E, 0x90, 0x36);
+const GRP_TIME: Color32 = Color32::from_rgb(0xB0, 0x7C, 0xFF);
+const GRP_TIME_DIM: Color32 = Color32::from_rgb(0x6A, 0x4A, 0x99);
+const GRP_OUT: Color32 = Color32::from_rgb(0x3D, 0xF0, 0x5A);
+const GRP_OUT_DIM: Color32 = Color32::from_rgb(0x24, 0x90, 0x36);
+
+// Backward-compatible aliases
+#[allow(dead_code)]
+const LCD_CARD: Color32 = CARD_ON;
+#[allow(dead_code)]
+const LCD_TEXT: Color32 = TEXT_1;
+#[allow(dead_code)]
+const LCD_TEXT_DIM: Color32 = TEXT_3;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Group {
+    Tone,
+    Sat,
+    Dyn,
+    Time,
+    Out,
+}
+
+impl Group {
+    pub const fn color(self) -> Color32 {
+        match self {
+            Self::Tone => GRP_TONE,
+            Self::Sat => GRP_SAT,
+            Self::Dyn => GRP_DYN,
+            Self::Time => GRP_TIME,
+            Self::Out => GRP_OUT,
+        }
+    }
+
+    pub const fn dim(self) -> Color32 {
+        match self {
+            Self::Tone => GRP_TONE_DIM,
+            Self::Sat => GRP_SAT_DIM,
+            Self::Dyn => GRP_DYN_DIM,
+            Self::Time => GRP_TIME_DIM,
+            Self::Out => GRP_OUT_DIM,
+        }
+    }
+}
+
+pub const CHAIN: [(&str, Group); 16] = [
+    ("AMP", Group::Tone),
+    ("TUBE", Group::Sat),
+    ("DUAL TRIODE", Group::Sat),
+    ("DRIVE", Group::Sat),
+    ("COMP", Group::Dyn),
+    ("TAPE", Group::Sat),
+    ("CLIPPER", Group::Sat),
+    ("FILTER", Group::Tone),
+    ("GRANULIZER", Group::Time),
+    ("BEAT REPEAT", Group::Dyn),
+    ("DOUBLER", Group::Time),
+    ("SLAP", Group::Time),
+    ("DELAY", Group::Time),
+    ("GATED VERB", Group::Dyn),
+    ("SHIMMER", Group::Time),
+    ("OUTPUT", Group::Out),
+];
+
+pub const fn chain_slot(i: usize) -> (usize, usize) {
+    (i / 4, i % 4)
+}
+
+const OUTPUT_INDEX: usize = 15;
+
+const _: () = {
+    assert!(CHAIN.len() == 16);
+    assert!(matches!(CHAIN[OUTPUT_INDEX].1, Group::Out));
+};
+
+// Layout tokens (canvas 1260x640, lcd content 952x540)
+const CARD_W: f32 = 232.0;
+const CARD_H: f32 = 112.0;
+const CARD_GAP: f32 = 8.0;
+const HEADER_H: f32 = 16.0;
+const HEADER_GAP: f32 = 8.0;
+const RAIL_H: f32 = 16.0;
+const RAIL_GAP: f32 = 8.0;
+const METER_GAP: f32 = 4.0;
+const METER_H: f32 = 12.0;
+#[allow(dead_code)]
+const BOTTOM_PAD: f32 = 4.0;
+const CARD_BORDER: f32 = 2.0;
+const CARD_MARGIN: f32 = 6.0;
+const RADIUS_CARD: u8 = 2;
+const BADGE_STRIP_H: f32 = 2.0;
+const CARD_HEADER_H: f32 = 16.0;
+const KNOB_CELL_H: f32 = 64.0;
+const KNOB_CELL_W: f32 = 40.0;
+const KNOB_GAP: f32 = 4.0;
+const KNOB_FACE: f32 = 36.0;
+#[allow(dead_code)]
+const KNOB_BODY_SZ: f32 = 16.0;
+const PIP_RADIUS: f32 = 12.0;
+const PIP_SIZE: f32 = 3.0;
+const BADGE_W: f32 = 24.0;
+const BADGE_H: f32 = 14.0;
+const LED_SIZE: f32 = 4.0;
+const RAIL_SLOT_GAP: f32 = 4.0;
+const RAIL_SLOT_W: f32 = 55.75;
 
 /// Decorative GBA shell, triggers, D-pad, and buttons.
 fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
-    let shell_rect = bounds.shrink2(egui::vec2(8.0_f32, 6.0_f32));
+    let shell_rect = bounds.shrink2(egui::vec2(8.0_f32, 8.0_f32));
 
     // L / R Shoulder Triggers
     let l_trig = egui::Rect::from_min_max(
@@ -669,18 +796,18 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         egui::pos2(shell_rect.right() - 130.0_f32, shell_rect.top() - 3.0_f32),
         egui::pos2(shell_rect.right() - 32.0_f32, shell_rect.top() + 6.0_f32),
     );
-    painter.rect_filled(l_trig, 4_u8, Color32::from_rgb(0xc2, 0xc7, 0xd0));
+    painter.rect_filled(l_trig, 4_u8, BTN_FACE_B);
     painter.rect_stroke(
         l_trig,
         4_u8,
-        egui::Stroke::new(2.0_f32, Color32::from_rgb(0x84, 0x8a, 0x94)),
+        egui::Stroke::new(2.0_f32, BTN_STROKE),
         egui::StrokeKind::Inside,
     );
-    painter.rect_filled(r_trig, 4_u8, Color32::from_rgb(0xc2, 0xc7, 0xd0));
+    painter.rect_filled(r_trig, 4_u8, BTN_FACE_B);
     painter.rect_stroke(
         r_trig,
         4_u8,
-        egui::Stroke::new(2.0_f32, Color32::from_rgb(0x84, 0x8a, 0x94)),
+        egui::Stroke::new(2.0_f32, BTN_STROKE),
         egui::StrokeKind::Inside,
     );
 
@@ -705,8 +832,8 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         shell_rect.left() + 68.0_f32,
         shell_rect.center().y - 8.0_f32,
     );
-    let h_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(58.0_f32, 20.0_f32));
-    let v_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(20.0_f32, 58.0_f32));
+    let h_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(50.0_f32, 18.0_f32));
+    let v_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(18.0_f32, 50.0_f32));
     painter.rect_filled(h_arm, 2_u8, BTN_DARK);
     painter.rect_filled(v_arm, 2_u8, BTN_DARK);
     painter.rect_stroke(
@@ -721,9 +848,9 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         egui::Stroke::new(2.0_f32, BTN_STROKE),
         egui::StrokeKind::Inside,
     );
-    painter.circle_filled(dpad_center, 6.0_f32, BTN_STROKE);
+    painter.circle_filled(dpad_center, 5.0_f32, BTN_STROKE);
 
-    let arrow_color = Color32::from_rgb(0x49, 0x41, 0x5a);
+    let arrow_color = SHELL_LIGHT;
     painter.rect_filled(
         egui::Rect::from_center_size(
             dpad_center + egui::vec2(0.0_f32, -21.0_f32),
@@ -767,27 +894,27 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         shell_rect.center().y - 22.0_f32,
     );
 
-    painter.circle_filled(b_center, 18.0_f32, SHELL_DARK);
-    painter.circle_filled(a_center, 18.0_f32, SHELL_DARK);
+    painter.circle_filled(b_center, 15.0_f32, SHELL_DARK);
+    painter.circle_filled(a_center, 15.0_f32, SHELL_DARK);
 
-    painter.circle_filled(b_center, 15.0_f32, BTN_FACE_B);
-    painter.circle_stroke(b_center, 15.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
+    painter.circle_filled(b_center, 12.0_f32, BTN_FACE_B);
+    painter.circle_stroke(b_center, 12.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
     painter.text(
-        b_center + egui::vec2(0.0_f32, 23.0_f32),
+        b_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
         "B",
-        egui::FontId::monospace(12.0),
-        Color32::from_rgb(0x35, 0x2b, 0x7a),
+        egui::FontId::monospace(9.0),
+        SHELL_LIGHT,
     );
 
-    painter.circle_filled(a_center, 15.0_f32, BTN_FACE_A);
-    painter.circle_stroke(a_center, 15.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
+    painter.circle_filled(a_center, 12.0_f32, BTN_FACE_A);
+    painter.circle_stroke(a_center, 12.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
     painter.text(
-        a_center + egui::vec2(0.0_f32, 23.0_f32),
+        a_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
         "A",
-        egui::FontId::monospace(12.0),
-        Color32::from_rgb(0x35, 0x2b, 0x7a),
+        egui::FontId::monospace(9.0),
+        SHELL_LIGHT,
     );
 
     // Speaker grille holes
@@ -819,11 +946,11 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         egui::StrokeKind::Inside,
     );
     painter.text(
-        select_rect.center() + egui::vec2(0.0_f32, -9.0_f32),
+        select_rect.center() + egui::vec2(0.0_f32, -8.0_f32),
         egui::Align2::CENTER_CENTER,
         "SELECT",
-        egui::FontId::monospace(7.0),
-        Color32::from_rgb(0x38, 0x2e, 0x82),
+        egui::FontId::monospace(9.0),
+        SHELL_LIGHT,
     );
 
     painter.rect_filled(start_rect, 4_u8, BTN_DARK);
@@ -834,11 +961,11 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         egui::StrokeKind::Inside,
     );
     painter.text(
-        start_rect.center() + egui::vec2(0.0_f32, -9.0_f32),
+        start_rect.center() + egui::vec2(0.0_f32, -8.0_f32),
         egui::Align2::CENTER_CENTER,
         "START",
-        egui::FontId::monospace(7.0),
-        Color32::from_rgb(0x38, 0x2e, 0x82),
+        egui::FontId::monospace(9.0),
+        SHELL_LIGHT,
     );
 }
 
@@ -854,7 +981,7 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
 
     // Power LED
     let led_pos = egui::pos2(bezel_rect.left() + 26.0_f32, bezel_rect.top() + 15.0_f32);
-    painter.circle_filled(led_pos, 5.0_f32, Color32::from_rgb(0x13, 0x2c, 0x19));
+    painter.circle_filled(led_pos, 5.0_f32, LCD_WELL);
     painter.circle_filled(led_pos, 3.5_f32, POWER_LED_ON);
     painter.circle_filled(
         led_pos - egui::vec2(1.0_f32, 1.0_f32),
@@ -865,8 +992,8 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
         led_pos + egui::vec2(10.0_f32, 0.0_f32),
         egui::Align2::LEFT_CENTER,
         "POWER",
-        egui::FontId::monospace(8.0),
-        Color32::from_rgb(0x7e, 0x7e, 0x90),
+        egui::FontId::monospace(9.0),
+        TEXT_3,
     );
 
     // Wordmark below the screen: MULTI FX ADVANCE
@@ -875,7 +1002,7 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
         egui::pos2(bezel_rect.center().x - 30.0_f32, wordmark_y),
         egui::Align2::CENTER_CENTER,
         "MULTI FX",
-        egui::FontId::monospace(11.0),
+        egui::FontId::monospace(12.0),
         Color32::from_rgb(0xd2, 0xd8, 0xeb),
     );
     painter.text(
@@ -887,147 +1014,535 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
     );
 }
 
-/// One rack module: pixel-art card with 2px border, monospace title, bypass toggle, and dimming.
+/// One rack module: fixed 232x112 card with a 2px group strip, index badge,
+/// ON/BYP toggle, LED and exactly five 40px knob slots.
 fn card(
     ui: &mut egui::Ui,
+    rect: egui::Rect,
+    index: usize,
     title: &str,
-    accent: Color32,
+    group: Group,
     on: Option<&BoolParam>,
     setter: &ParamSetter,
-    add_knobs: impl FnOnce(&mut egui::Ui),
+    focused: bool,
+    add_knobs: impl FnOnce(&mut egui::Ui, bool) -> bool,
 ) {
-    egui::Frame::default()
-        .fill(LCD_CARD)
-        .corner_radius(2_u8)
-        .inner_margin(6.0_f32)
-        .stroke(egui::Stroke::new(2.0_f32, LCD_BORDER))
-        .show(ui, |ui| {
-            // The frame inherits the row's horizontal layout; stack header above knobs instead
-            ui.vertical(|ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        egui::RichText::new(title)
-                            .font(egui::FontId::monospace(10.0))
-                            .strong()
-                            .color(accent),
-                    );
-                    if let Some(param) = on {
-                        let mut enabled = param.value();
-                        if ui
-                            .checkbox(&mut enabled, "")
-                            .on_hover_text(param.name())
-                            .changed()
-                        {
-                            setter.begin_set_parameter(param);
-                            setter.set_parameter(param, enabled);
-                            setter.end_set_parameter(param);
-                        }
-                    }
-                });
-                ui.add_space(4.0_f32);
-                if on.is_some_and(|param| !param.value()) {
-                    ui.multiply_opacity(0.35_f32);
-                }
-                ui.horizontal(add_knobs);
-            });
+    let mut card_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .id_salt(("fx_card", index)),
+    );
+    card_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+
+    let hit = card_ui.interact(rect, card_ui.id().with("hit"), egui::Sense::click());
+    let hovered = hit.hovered();
+    if hit.clicked() {
+        card_ui.memory_mut(|m| {
+            m.data
+                .insert_temp(egui::Id::new("fxrack_focus"), index)
         });
+    }
+
+    let content = rect.shrink(CARD_BORDER + CARD_MARGIN);
+    let header = egui::Rect::from_min_size(
+        egui::pos2(content.left(), content.top() + 2.0_f32),
+        egui::vec2(content.width(), CARD_HEADER_H),
+    );
+    let knob_row = egui::Rect::from_min_size(
+        egui::pos2(content.left(), header.bottom() + 6.0_f32),
+        egui::vec2(content.width(), KNOB_CELL_H),
+    );
+
+    let badge_rect = egui::Rect::from_min_size(
+        egui::pos2(header.left(), header.top() + 1.0_f32),
+        egui::vec2(BADGE_W, BADGE_H),
+    );
+    let led_center = egui::pos2(header.right() - LED_SIZE * 0.5, header.center().y);
+    let toggle_rect = egui::Rect::from_min_size(
+        egui::pos2(
+            header.right() - LED_SIZE - 4.0_f32 - BADGE_W,
+            header.top() + 1.0_f32,
+        ),
+        egui::vec2(BADGE_W, BADGE_H),
+    );
+
+    let toggle = card_ui.interact(toggle_rect, card_ui.id().with("toggle"), egui::Sense::click());
+    if toggle.clicked() {
+        if let Some(param) = on {
+            setter.begin_set_parameter(param);
+            setter.set_parameter(param, !param.value());
+            setter.end_set_parameter(param);
+        }
+        card_ui.memory_mut(|m| {
+            m.data
+                .insert_temp(egui::Id::new("fxrack_focus"), index)
+        });
+    }
+
+    let enabled = on.map_or(true, |param| param.value());
+
+    let painter = card_ui.painter().with_clip_rect(rect);
+    let (fill, border) = if enabled {
+        if hovered || focused {
+            (CARD_HOVER, BORDER_HOVER)
+        } else {
+            (CARD_ON, group.dim())
+        }
+    } else {
+        (CARD_OFF, BORDER_OFF)
+    };
+    painter.rect_filled(rect, RADIUS_CARD, fill);
+    painter.rect_stroke(
+        rect,
+        RADIUS_CARD,
+        egui::Stroke::new(CARD_BORDER, border),
+        egui::StrokeKind::Inside,
+    );
+
+    let mut knobs_ui = card_ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(knob_row)
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .id_salt("knobs"),
+    );
+    knobs_ui.set_clip_rect(knob_row.intersect(card_ui.clip_rect()));
+    let active = add_knobs(&mut knobs_ui, enabled);
+
+    // Group strip (3px while a knob is being dragged)
+    let strip_h = if active { 3.0_f32 } else { BADGE_STRIP_H };
+    let strip = egui::Rect::from_min_size(
+        rect.min + egui::vec2(CARD_BORDER, CARD_BORDER),
+        egui::vec2(rect.width() - 2.0_f32 * CARD_BORDER, strip_h),
+    );
+    painter.rect_filled(
+        strip,
+        0_u8,
+        if enabled { group.color() } else { group.dim() },
+    );
+
+    // Active border signal (drawn after the knobs, edge-only so it never covers them)
+    if active {
+        painter.rect_stroke(
+            rect,
+            RADIUS_CARD,
+            egui::Stroke::new(2.0_f32, group.color()),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    // Index badge
+    let badge_on = enabled || hovered || focused;
+    if badge_on {
+        painter.rect_filled(badge_rect, 0_u8, group.color());
+    } else {
+        painter.rect_filled(badge_rect, 0_u8, CARD_OFF);
+        painter.rect_stroke(
+            badge_rect,
+            0_u8,
+            egui::Stroke::new(1.0_f32, BORDER_OFF),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.text(
+        badge_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{:02}", index + 1),
+        egui::FontId::monospace(11.0),
+        if badge_on { ON_INK } else { TEXT_3 },
+    );
+
+    // Title
+    let title_pos = egui::pos2(badge_rect.right() + 6.0_f32, header.center().y);
+    let title_clip = egui::Rect::from_min_max(
+        egui::pos2(title_pos.x, header.top()),
+        egui::pos2(toggle_rect.left() - 4.0_f32, header.bottom()),
+    );
+    painter.with_clip_rect(title_clip).text(
+        title_pos,
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::monospace(12.0),
+        if enabled { TEXT_1 } else { TEXT_2 },
+    );
+
+    // ON / BYP toggle
+    if enabled {
+        painter.rect_filled(toggle_rect, 0_u8, group.color());
+        painter.text(
+            toggle_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "ON",
+            egui::FontId::monospace(10.0),
+            ON_INK,
+        );
+    } else {
+        painter.rect_filled(toggle_rect, 0_u8, CARD_OFF);
+        painter.rect_stroke(
+            toggle_rect,
+            0_u8,
+            egui::Stroke::new(1.0_f32, BORDER_OFF),
+            egui::StrokeKind::Inside,
+        );
+        painter.text(
+            toggle_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "BYP",
+            egui::FontId::monospace(10.0),
+            TEXT_3,
+        );
+    }
+
+    // State LED
+    if enabled {
+        painter.circle_filled(
+            led_center,
+            if active { 2.5_f32 } else { LED_SIZE * 0.5 },
+            group.color(),
+        );
+    } else {
+        painter.circle_stroke(
+            led_center,
+            LED_SIZE * 0.5,
+            egui::Stroke::new(1.0_f32, BORDER_OFF),
+        );
+    }
+
+    if focused {
+        painter.rect_stroke(
+            rect,
+            RADIUS_CARD,
+            egui::Stroke::new(2.0_f32, FOCUS),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            rect.shrink(2.0_f32),
+            RADIUS_CARD,
+            egui::Stroke::new(1.0_f32, group.color()),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
-/// Rotary knob: chunky square-ish pixel knob with discrete step pips, vertical drag, double-click reset.
-fn knob<P: Param>(ui: &mut egui::Ui, param: &P, setter: &ParamSetter, accent: Color32) {
-    let layout = egui::Layout::top_down(egui::Align::Center);
-    ui.allocate_ui_with_layout(egui::vec2(52.0_f32, 88.0_f32), layout, |ui| {
-        let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(42.0_f32, 42.0_f32),
-            egui::Sense::click_and_drag(),
+/// Positioned knob inside a card's knob row.
+fn knob_at<P: Param>(
+    ui: &mut egui::Ui,
+    slot: usize,
+    param: &P,
+    setter: &ParamSetter,
+    group: Group,
+    enabled: bool,
+) -> bool {
+    let base = ui.max_rect().min;
+    let cell = egui::Rect::from_min_size(
+        base + egui::vec2(slot as f32 * (KNOB_CELL_W + KNOB_GAP), 0.0_f32),
+        egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+    );
+    let mut cell_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(cell)
+            .layout(egui::Layout::top_down(egui::Align::Center))
+            .id_salt(("knob", slot)),
+    );
+    cell_ui.set_clip_rect(cell.intersect(ui.clip_rect()));
+    knob(&mut cell_ui, param, setter, group, enabled)
+}
+
+/// Display names for knob labels that are too wide for a 40px slot at 10px mono.
+fn label_display(name: &str) -> &str {
+    match name {
+        "Threshold" => "THRESH",
+        "Resonance" => "RESO",
+        "Feedback" => "FDBK",
+        "Release" => "REL",
+        "Density" => "DENS",
+        "Shimmer" => "SHIM",
+        "Ceiling" => "CEIL",
+        "Makeup" => "MKUP",
+        "Treble" => "TREB",
+        "Cutoff" => "CUT",
+        other => other,
+    }
+}
+
+/// Letter spacing needed to keep a 10px mono label inside the 40px cell.
+fn label_spacing_for(width: f32, text: &str) -> f32 {
+    let n = text.chars().count();
+    if width <= KNOB_CELL_W || n < 2 {
+        0.0_f32
+    } else {
+        ((KNOB_CELL_W - width) / (n - 1) as f32).clamp(-0.8_f32, 0.0_f32)
+    }
+}
+
+fn label_spacing(painter: &egui::Painter, text: &str) -> f32 {
+    let galley = painter.layout_no_wrap(
+        text.to_owned(),
+        egui::FontId::monospace(10.0),
+        TEXT_2,
+    );
+    label_spacing_for(galley.size().x, text)
+}
+
+/// Center-aligned monospace text via LayoutJob (supports letter spacing for overflow).
+fn draw_text(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    text: &str,
+    size: f32,
+    color: Color32,
+    spacing: f32,
+) {
+    if text.is_empty() {
+        return;
+    }
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        text,
+        0.0_f32,
+        egui::TextFormat {
+            font_id: egui::FontId::monospace(size),
+            color,
+            extra_letter_spacing: spacing,
+            ..Default::default()
+        },
+    );
+    let galley = painter.layout_job(job);
+    let pos = center - galley.size() * 0.5_f32;
+    painter.galley(pos, galley, color);
+}
+
+/// Rotary knob in a 40x64 cell: 36x36 well, 9 pips at r=12, 16x16 body.
+/// Returns true while the knob is being dragged.
+fn knob<P: Param>(
+    ui: &mut egui::Ui,
+    param: &P,
+    setter: &ParamSetter,
+    group: Group,
+    enabled: bool,
+) -> bool {
+    let cell = ui.max_rect();
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(KNOB_FACE, KNOB_FACE),
+        egui::Sense::click_and_drag(),
+    );
+
+    if response.drag_started() {
+        setter.begin_set_parameter(param);
+    }
+    if response.dragged() {
+        let normalized = (param.unmodulated_normalized_value()
+            - response.drag_delta().y * 0.005_f32)
+            .clamp(0.0_f32, 1.0_f32);
+        setter.set_parameter_normalized(param, normalized);
+    }
+    if response.drag_stopped() {
+        setter.end_set_parameter(param);
+    }
+    let active = response.dragged();
+    // baseview hosts don't always report double clicks, so also time consecutive clicks
+    let mut double_clicked = response.double_clicked();
+    if response.clicked() {
+        let now = ui.input(|i| i.time);
+        let last: Option<f64> = ui.memory_mut(|m| {
+            let last = m.data.get_temp(response.id);
+            m.data.insert_temp(response.id, now);
+            last
+        });
+        double_clicked |= last.is_some_and(|t| now - t < 0.4);
+    }
+    if double_clicked {
+        setter.begin_set_parameter(param);
+        setter.set_parameter(param, param.default_plain_value());
+        setter.end_set_parameter(param);
+    }
+
+    let center = rect.center();
+    let painter = ui.painter().with_clip_rect(cell);
+
+    // Recessed well
+    let well_rect = rect.shrink(2.0_f32);
+    painter.rect_filled(well_rect, 2_u8, LCD_WELL);
+    painter.rect_stroke(
+        well_rect,
+        2_u8,
+        egui::Stroke::new(
+            1.0_f32,
+            if enabled { group.dim() } else { BORDER_OFF },
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    // 270-degree pixel pips
+    let (start, sweep) = (0.75 * PI, 1.5 * PI);
+    let norm = param.unmodulated_normalized_value();
+    let num_pips = 9;
+    for i in 0..num_pips {
+        let t = i as f32 / (num_pips - 1) as f32;
+        let a = start + sweep * t;
+        let pip_pos = center + egui::vec2(a.cos(), a.sin()) * PIP_RADIUS;
+        let pip_color = if enabled && norm >= t - 0.05_f32 {
+            group.color()
+        } else {
+            TRACK
+        };
+        let pip_rect = egui::Rect::from_center_size(pip_pos, egui::vec2(PIP_SIZE, PIP_SIZE));
+        painter.rect_filled(pip_rect, 0_u8, pip_color);
+    }
+
+    // Knob body
+    let body_rect =
+        egui::Rect::from_center_size(center, egui::vec2(KNOB_BODY_SZ, KNOB_BODY_SZ));
+    painter.rect_filled(body_rect, 2_u8, KNOB_BODY);
+    painter.rect_stroke(
+        body_rect,
+        2_u8,
+        egui::Stroke::new(1.0_f32, KNOB_BORDER),
+        egui::StrokeKind::Inside,
+    );
+
+    // Pointer + center dot
+    let angle = start + sweep * norm;
+    let dir = egui::vec2(angle.cos(), angle.sin());
+    painter.line_segment(
+        [center, center + dir * 7.0_f32],
+        egui::Stroke::new(2.0_f32, if enabled { group.color() } else { TEXT_3 }),
+    );
+    painter.circle_filled(center, 2.0_f32, TEXT_1);
+
+    let label = label_display(param.name());
+    let label_sp = label_spacing(&painter, label);
+    draw_text(
+        &painter,
+        egui::pos2(cell.center().x, rect.bottom() + 7.0_f32),
+        label,
+        10.0_f32,
+        TEXT_2,
+        label_sp,
+    );
+
+    let raw = param.to_string();
+    let mut shown = raw.clone();
+    if shown.chars().count() > 6 {
+        shown = shown.replace(' ', "");
+    }
+    let spacing = if shown.chars().count() > 6 {
+        -0.4_f32
+    } else {
+        0.0_f32
+    };
+    draw_text(
+        &painter,
+        egui::pos2(cell.center().x, rect.bottom() + 20.0_f32),
+        &shown,
+        10.0_f32,
+        if enabled { TEXT_1 } else { TEXT_2 },
+        spacing,
+    );
+
+    response.on_hover_text(raw);
+    active
+}
+
+/// Segmented 1/4..1/32 control for the Beat Repeat division (one knob slot).
+fn division_at(
+    ui: &mut egui::Ui,
+    slot: usize,
+    param: &EnumParam<Division>,
+    setter: &ParamSetter,
+    group: Group,
+    enabled: bool,
+) -> bool {
+    let base = ui.max_rect().min;
+    let cell = egui::Rect::from_min_size(
+        base + egui::vec2(slot as f32 * (KNOB_CELL_W + KNOB_GAP), 0.0_f32),
+        egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+    );
+    let mut cell_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(cell)
+            .layout(egui::Layout::top_down(egui::Align::Center))
+            .id_salt(("div", slot)),
+    );
+    cell_ui.set_clip_rect(cell.intersect(ui.clip_rect()));
+    let painter = cell_ui.painter().with_clip_rect(cell);
+
+    let options = [
+        ("1/4", Division::Quarter),
+        ("1/8", Division::Eighth),
+        ("1/16", Division::Sixteenth),
+        ("1/32", Division::ThirtySecond),
+    ];
+    for (k, (label, div)) in options.iter().copied().enumerate() {
+        let r = egui::Rect::from_min_size(
+            egui::pos2(cell.left(), cell.top() + 2.0_f32 + k as f32 * 13.0_f32),
+            egui::vec2(KNOB_CELL_W, 12.0_f32),
         );
-
-        if response.drag_started() {
-            setter.begin_set_parameter(param);
-        }
-        if response.dragged() {
-            let normalized = (param.unmodulated_normalized_value()
-                - response.drag_delta().y * 0.005_f32)
-                .clamp(0.0_f32, 1.0_f32);
-            setter.set_parameter_normalized(param, normalized);
-        }
-        if response.drag_stopped() {
-            setter.end_set_parameter(param);
-        }
-        // baseview hosts don't always report double clicks, so also time consecutive clicks
-        let mut double_clicked = response.double_clicked();
-        if response.clicked() {
-            let now = ui.input(|i| i.time);
-            let last: Option<f64> = ui.memory_mut(|m| {
-                let last = m.data.get_temp(response.id);
-                m.data.insert_temp(response.id, now);
-                last
-            });
-            double_clicked |= last.is_some_and(|t| now - t < 0.4);
-        }
-        if double_clicked {
-            setter.begin_set_parameter(param);
-            setter.set_parameter(param, param.default_plain_value());
-            setter.end_set_parameter(param);
-        }
-
-        let center = rect.center();
-        let painter = ui.painter();
-
-        // Recessed knob well with 2px pixel border
-        let well_rect = rect.shrink(2.0_f32);
-        painter.rect_filled(well_rect, 2_u8, LCD_WELL);
+        let resp = cell_ui.interact(r, cell_ui.id().with(("opt", k)), egui::Sense::click());
+        let selected = param.value() == div;
+        painter.rect_filled(r, 0_u8, if selected { group.color() } else { LCD_WELL });
         painter.rect_stroke(
-            well_rect,
-            2_u8,
-            egui::Stroke::new(2.0_f32, LCD_BORDER),
+            r,
+            0_u8,
+            egui::Stroke::new(
+                1.0_f32,
+                if selected {
+                    group.color()
+                } else {
+                    BORDER_OFF
+                },
+            ),
             egui::StrokeKind::Inside,
         );
-
-        // 270° sweep pixel-stepped indicator pips
-        let (start, sweep) = (0.75 * PI, 1.5 * PI);
-        let norm = param.unmodulated_normalized_value();
-        let num_pips = 9;
-        for i in 0..num_pips {
-            let t = i as f32 / (num_pips - 1) as f32;
-            let a = start + sweep * t;
-            let pip_pos = center + egui::vec2(a.cos(), a.sin()) * 15.0_f32;
-            let pip_color = if norm >= t - 0.05_f32 { accent } else { TRACK };
-            let pip_rect = egui::Rect::from_center_size(pip_pos, egui::vec2(3.0_f32, 3.0_f32));
-            painter.rect_filled(pip_rect, 0_u8, pip_color);
+        painter.text(
+            r.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::monospace(10.0),
+            if selected {
+                ON_INK
+            } else if enabled {
+                TEXT_2
+            } else {
+                TEXT_3
+            },
+        );
+        if resp.clicked() {
+            setter.begin_set_parameter(param);
+            setter.set_parameter(param, div);
+            setter.end_set_parameter(param);
         }
+    }
+    draw_text(
+        &painter,
+        egui::pos2(cell.center().x, cell.top() + 58.0_f32),
+        "DIV",
+        10.0_f32,
+        TEXT_2,
+        0.0_f32,
+    );
+    false
+}
 
-        // Chunky square knob body
-        let body_rect = egui::Rect::from_center_size(center, egui::vec2(18.0_f32, 18.0_f32));
-        painter.rect_filled(body_rect, 2_u8, KNOB_BODY);
-        painter.rect_stroke(
-            body_rect,
-            2_u8,
-            egui::Stroke::new(2.0_f32, KNOB_BORDER),
-            egui::StrokeKind::Inside,
-        );
-
-        // Angle pointer
-        let angle = start + sweep * norm;
-        let dir = egui::vec2(angle.cos(), angle.sin());
-        painter.line_segment(
-            [center, center + dir * 7.0_f32],
-            egui::Stroke::new(2.0_f32, accent),
-        );
-        painter.circle_filled(center, 2.0_f32, LCD_TEXT);
-
-        ui.add_space(2.0_f32);
-        ui.label(
-            egui::RichText::new(param.name())
-                .font(egui::FontId::monospace(9.0))
-                .color(LCD_TEXT_DIM),
-        );
-        ui.label(
-            egui::RichText::new(param.to_string())
-                .font(egui::FontId::monospace(9.0))
-                .color(LCD_TEXT),
-        );
-    });
+fn bypass_param(p: &RackParams, index: usize) -> Option<&BoolParam> {
+    match index {
+        0 => Some(&p.amp.on),
+        1 => Some(&p.tube.on),
+        2 => Some(&p.triode.on),
+        3 => Some(&p.drive.on),
+        4 => Some(&p.comp.on),
+        5 => Some(&p.tape.on),
+        6 => Some(&p.clipper.on),
+        7 => Some(&p.filter.on),
+        8 => Some(&p.grain.on),
+        9 => Some(&p.repeat.on),
+        10 => Some(&p.doubler.on),
+        11 => Some(&p.slap.on),
+        12 => Some(&p.delay.on),
+        13 => Some(&p.gated.on),
+        14 => Some(&p.shimmer.on),
+        _ => None,
+    }
 }
 
 /// Cytomic TPT state variable filter, lowpass output.
@@ -1089,15 +1604,15 @@ impl Plugin for MultiFxRack {
             (),
             |egui_ctx, _| {
                 let mut visuals = egui::Visuals::dark();
-                visuals.panel_fill = Color32::from_rgb(0x0c, 0x09, 0x17);
-                visuals.override_text_color = Some(LCD_TEXT);
+                visuals.panel_fill = PANEL_FILL;
+                visuals.override_text_color = Some(TEXT_1);
                 egui_ctx.set_visuals(visuals);
             },
             move |egui_ctx, setter, _state| {
                 egui::CentralPanel::default()
                     .frame(
                         egui::Frame::default()
-                            .fill(Color32::from_rgb(0x0c, 0x09, 0x17))
+                            .fill(PANEL_FILL)
                             .inner_margin(0.0_f32),
                     )
                     .show(egui_ctx, |ui| {
@@ -1130,157 +1645,479 @@ impl Plugin for MultiFxRack {
                             egui::StrokeKind::Inside,
                         );
 
+                        // 1260x640 canvas -> lcd 968x556 -> content 952x540
+                        let content = lcd_rect.shrink(8.0_f32);
+                        let focus: usize = ui.memory(|m| {
+                            m.data
+                                .get_temp(egui::Id::new("fxrack_focus"))
+                                .unwrap_or(usize::MAX)
+                        });
+
                         ui.allocate_new_ui(
-                            egui::UiBuilder::new().max_rect(lcd_rect.shrink(10.0_f32)),
+                            egui::UiBuilder::new().max_rect(content),
                             |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("16-SLOT STEREO FX ENGINE")
-                                            .font(egui::FontId::monospace(10.0))
-                                            .strong()
-                                            .color(LCD_TEXT_DIM),
+                                let painter = ui.painter().clone();
+
+                                // LCD header: title / legend / battery
+                                let header = egui::Rect::from_min_size(
+                                    content.min,
+                                    egui::vec2(content.width(), HEADER_H),
+                                );
+                                painter.text(
+                                    egui::pos2(header.left(), header.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    "16-SLOT STEREO FX ENGINE",
+                                    egui::FontId::monospace(11.0),
+                                    TEXT_2,
+                                );
+                                painter.text(
+                                    egui::pos2(header.left() + 236.0_f32, header.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    "COLOR=GROUP · NUM=ORDER · LEVEL=STATE · >=FLOW",
+                                    egui::FontId::monospace(10.0),
+                                    TEXT_3,
+                                );
+                                painter.text(
+                                    egui::pos2(header.right(), header.center().y),
+                                    egui::Align2::RIGHT_CENTER,
+                                    "BATTERY [||||]",
+                                    egui::FontId::monospace(10.0),
+                                    GRP_OUT,
+                                );
+
+                                let grid = egui::pos2(
+                                    content.left(),
+                                    content.top() + HEADER_H + HEADER_GAP,
+                                );
+                                let row_step = CARD_H + CARD_GAP;
+
+                                for row in 0..4 {
+                                    for col in 0..4 {
+                                        let i = row * 4 + col;
+                                        let group = CHAIN[i].1;
+                                        let title = CHAIN[i].0;
+                                        let card_rect = egui::Rect::from_min_size(
+                                            grid + egui::vec2(
+                                                col as f32 * (CARD_W + CARD_GAP),
+                                                row as f32 * row_step,
+                                            ),
+                                            egui::vec2(CARD_W, CARD_H),
+                                        );
+                                        let focused = focus == i;
+                                        match i {
+                                            0 => card(
+                                                ui,
+                                                card_rect,
+                                                0,
+                                                title,
+                                                group,
+                                                Some(&p.amp.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.amp.gain, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.amp.bass, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.amp.mid, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.amp.treble, setter, group, on);
+                                                    a |= knob_at(ui, 4, &p.amp.level, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            1 => card(
+                                                ui,
+                                                card_rect,
+                                                1,
+                                                title,
+                                                group,
+                                                Some(&p.tube.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.tube.drive, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.tube.bias, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.tube.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            2 => card(
+                                                ui,
+                                                card_rect,
+                                                2,
+                                                title,
+                                                group,
+                                                Some(&p.triode.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.triode.drive, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.triode.bias, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.triode.tone, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            3 => card(
+                                                ui,
+                                                card_rect,
+                                                3,
+                                                title,
+                                                group,
+                                                Some(&p.drive.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.drive.amount, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            4 => card(
+                                                ui,
+                                                card_rect,
+                                                4,
+                                                title,
+                                                group,
+                                                Some(&p.comp.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.comp.threshold, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.comp.ratio, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.comp.attack, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.comp.release, setter, group, on);
+                                                    a |= knob_at(ui, 4, &p.comp.makeup, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            5 => card(
+                                                ui,
+                                                card_rect,
+                                                5,
+                                                title,
+                                                group,
+                                                Some(&p.tape.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.tape.drive, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.tape.squash, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.tape.age, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.tape.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            6 => card(
+                                                ui,
+                                                card_rect,
+                                                6,
+                                                title,
+                                                group,
+                                                Some(&p.clipper.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.clipper.ceiling, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            7 => card(
+                                                ui,
+                                                card_rect,
+                                                7,
+                                                title,
+                                                group,
+                                                Some(&p.filter.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.filter.cutoff, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.filter.resonance, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            8 => card(
+                                                ui,
+                                                card_rect,
+                                                8,
+                                                title,
+                                                group,
+                                                Some(&p.grain.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.grain.size, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.grain.density, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.grain.spray, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.grain.pitch, setter, group, on);
+                                                    a |= knob_at(ui, 4, &p.grain.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            9 => card(
+                                                ui,
+                                                card_rect,
+                                                9,
+                                                title,
+                                                group,
+                                                Some(&p.repeat.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = division_at(
+                                                        ui,
+                                                        0,
+                                                        &p.repeat.division,
+                                                        setter,
+                                                        group,
+                                                        on,
+                                                    );
+                                                    a |= knob_at(ui, 1, &p.repeat.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            10 => card(
+                                                ui,
+                                                card_rect,
+                                                10,
+                                                title,
+                                                group,
+                                                Some(&p.doubler.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.doubler.time, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.doubler.depth, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.doubler.width, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.doubler.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            11 => card(
+                                                ui,
+                                                card_rect,
+                                                11,
+                                                title,
+                                                group,
+                                                Some(&p.slap.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.slap.time, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.slap.feedback, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.slap.tone, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.slap.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            12 => card(
+                                                ui,
+                                                card_rect,
+                                                12,
+                                                title,
+                                                group,
+                                                Some(&p.delay.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.delay.time, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.delay.feedback, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.delay.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            13 => card(
+                                                ui,
+                                                card_rect,
+                                                13,
+                                                title,
+                                                group,
+                                                Some(&p.gated.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.gated.size, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.gated.threshold, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.gated.hold, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.gated.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            14 => card(
+                                                ui,
+                                                card_rect,
+                                                14,
+                                                title,
+                                                group,
+                                                Some(&p.shimmer.on),
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    let mut a = false;
+                                                    a |= knob_at(ui, 0, &p.shimmer.decay, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.shimmer.amount, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.shimmer.mix, setter, group, on);
+                                                    a
+                                                },
+                                            ),
+                                            15 => card(
+                                                ui,
+                                                card_rect,
+                                                15,
+                                                title,
+                                                group,
+                                                None,
+                                                setter,
+                                                focused,
+                                                |ui, on| {
+                                                    knob_at(ui, 0, &p.output, setter, group, on)
+                                                },
+                                            ),
+                                            _ => {}
+                                        }
+                                    }
+                                }
+
+                                // Flow triangles: only in the 3 column gaps of each row
+                                for row in 0..4 {
+                                    for col in 0..3 {
+                                        let cx = grid.x
+                                            + (col + 1) as f32 * CARD_W
+                                            + col as f32 * CARD_GAP
+                                            + CARD_GAP * 0.5_f32;
+                                        let cy = grid.y
+                                            + row as f32 * row_step
+                                            + CARD_H * 0.5_f32;
+                                        painter.add(egui::Shape::convex_polygon(
+                                            vec![
+                                                egui::pos2(cx - 3.0_f32, cy - 4.0_f32),
+                                                egui::pos2(cx + 4.0_f32, cy),
+                                                egui::pos2(cx - 3.0_f32, cy + 4.0_f32),
+                                            ],
+                                            FLOW,
+                                            egui::Stroke::NONE,
+                                        ));
+                                    }
+                                }
+
+                                // 16-slot chain rail
+                                let rail_top = grid.y + 4.0_f32 * row_step - CARD_GAP + RAIL_GAP;
+                                let rail = egui::Rect::from_min_size(
+                                    egui::pos2(content.left(), rail_top),
+                                    egui::vec2(content.width(), RAIL_H),
+                                );
+                                for i in 0..16 {
+                                    let g = CHAIN[i].1;
+                                    let slot = egui::Rect::from_min_size(
+                                        egui::pos2(
+                                            rail.left()
+                                                + i as f32 * (RAIL_SLOT_W + RAIL_SLOT_GAP),
+                                            rail.top(),
+                                        ),
+                                        egui::vec2(RAIL_SLOT_W, RAIL_H),
                                     );
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.label(
-                                                egui::RichText::new("BATTERY [||||]")
-                                                    .font(egui::FontId::monospace(9.0))
-                                                    .color(Color32::from_rgb(0x3d, 0xf0, 0x5a)),
-                                            );
-                                        },
+                                    let onp = bypass_param(&p, i).map_or(true, |b| b.value());
+                                    painter.rect_filled(
+                                        slot,
+                                        0_u8,
+                                        if onp { g.color() } else { BORDER_OFF },
                                     );
-                                });
-                                ui.add_space(6.0_f32);
-                                ui.horizontal_top(|ui| {
-                                    let amber = Color32::from_rgb(0xff, 0xb3, 0x47);
-                                    card(ui, "AMP", amber, Some(&p.amp.on), setter, |ui| {
-                                        knob(ui, &p.amp.gain, setter, amber);
-                                        knob(ui, &p.amp.bass, setter, amber);
-                                        knob(ui, &p.amp.mid, setter, amber);
-                                        knob(ui, &p.amp.treble, setter, amber);
-                                        knob(ui, &p.amp.level, setter, amber);
-                                    });
-                                    let glow = Color32::from_rgb(0xff, 0x9e, 0x6b);
-                                    card(ui, "TUBE", glow, Some(&p.tube.on), setter, |ui| {
-                                        knob(ui, &p.tube.drive, setter, glow);
-                                        knob(ui, &p.tube.bias, setter, glow);
-                                        knob(ui, &p.tube.mix, setter, glow);
-                                    });
-                                    card(
-                                        ui,
-                                        "DUAL TRIODE",
-                                        glow,
-                                        Some(&p.triode.on),
-                                        setter,
-                                        |ui| {
-                                            knob(ui, &p.triode.drive, setter, glow);
-                                            knob(ui, &p.triode.bias, setter, glow);
-                                            knob(ui, &p.triode.tone, setter, glow);
-                                        },
+                                    if i == 4 || i == 8 || i == 12 {
+                                        let x = slot.left() - RAIL_SLOT_GAP * 0.5_f32;
+                                        painter.line_segment(
+                                            [
+                                                egui::pos2(x, rail.top()),
+                                                egui::pos2(x, rail.bottom()),
+                                            ],
+                                            egui::Stroke::new(1.0_f32, LCD_BORDER),
+                                        );
+                                    }
+                                    let label = if i == OUTPUT_INDEX {
+                                        "OUT".to_owned()
+                                    } else {
+                                        format!("{:02}", i + 1)
+                                    };
+                                    painter.text(
+                                        slot.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        label,
+                                        egui::FontId::monospace(10.0),
+                                        if onp { ON_INK } else { TEXT_2 },
                                     );
-                                    let orange = Color32::from_rgb(0xff, 0x8a, 0x3d);
-                                    card(ui, "DRIVE", orange, Some(&p.drive.on), setter, |ui| {
-                                        knob(ui, &p.drive.amount, setter, orange);
-                                    });
-                                });
-                                ui.add_space(6.0_f32);
-                                ui.horizontal_top(|ui| {
-                                    let lime = Color32::from_rgb(0xb8, 0xf0, 0x5a);
-                                    card(ui, "COMP", lime, Some(&p.comp.on), setter, |ui| {
-                                        knob(ui, &p.comp.threshold, setter, lime);
-                                        knob(ui, &p.comp.ratio, setter, lime);
-                                        knob(ui, &p.comp.attack, setter, lime);
-                                        knob(ui, &p.comp.release, setter, lime);
-                                        knob(ui, &p.comp.makeup, setter, lime);
-                                    });
-                                    let brown = Color32::from_rgb(0xd9, 0xa0, 0x6a);
-                                    card(ui, "TAPE", brown, Some(&p.tape.on), setter, |ui| {
-                                        knob(ui, &p.tape.drive, setter, brown);
-                                        knob(ui, &p.tape.squash, setter, brown);
-                                        knob(ui, &p.tape.age, setter, brown);
-                                        knob(ui, &p.tape.mix, setter, brown);
-                                    });
-                                    let red = Color32::from_rgb(0xff, 0x5a, 0x5f);
-                                    card(ui, "CLIPPER", red, Some(&p.clipper.on), setter, |ui| {
-                                        knob(ui, &p.clipper.ceiling, setter, red);
-                                    });
-                                    let cyan = Color32::from_rgb(0x3d, 0xd6, 0xff);
-                                    card(ui, "FILTER", cyan, Some(&p.filter.on), setter, |ui| {
-                                        knob(ui, &p.filter.cutoff, setter, cyan);
-                                        knob(ui, &p.filter.resonance, setter, cyan);
-                                    });
-                                });
-                                ui.add_space(6.0_f32);
-                                ui.horizontal_top(|ui| {
-                                    let yellow = Color32::from_rgb(0xf5, 0xd0, 0x42);
-                                    card(
-                                        ui,
-                                        "GRANULIZER",
-                                        yellow,
-                                        Some(&p.grain.on),
-                                        setter,
-                                        |ui| {
-                                            knob(ui, &p.grain.size, setter, yellow);
-                                            knob(ui, &p.grain.density, setter, yellow);
-                                            knob(ui, &p.grain.spray, setter, yellow);
-                                            knob(ui, &p.grain.pitch, setter, yellow);
-                                            knob(ui, &p.grain.mix, setter, yellow);
-                                        },
+                                    let resp = ui.interact(
+                                        slot,
+                                        ui.id().with(("rail", i)),
+                                        egui::Sense::click(),
                                     );
-                                    let pink = Color32::from_rgb(0xff, 0x6e, 0xc7);
-                                    card(
-                                        ui,
-                                        "BEAT REPEAT",
-                                        pink,
-                                        Some(&p.repeat.on),
-                                        setter,
-                                        |ui| {
-                                            knob(ui, &p.repeat.division, setter, pink);
-                                            knob(ui, &p.repeat.mix, setter, pink);
-                                        },
+                                    if resp.clicked() {
+                                        ui.memory_mut(|m| {
+                                            m.data.insert_temp(
+                                                egui::Id::new("fxrack_focus"),
+                                                i,
+                                            )
+                                        });
+                                    }
+                                }
+
+                                // Meters: honest 0-lit segments
+                                let meter_top = rail.bottom() + METER_GAP;
+                                let meter = egui::Rect::from_min_size(
+                                    egui::pos2(content.left(), meter_top),
+                                    egui::vec2(content.width(), METER_H),
+                                );
+                                let bar_x = meter.left() + 14.0_f32;
+                                let bar_w = content.width() - 80.0_f32;
+                                for (k, ch) in ["L", "R"].iter().enumerate() {
+                                    let y = meter.top() + 1.0_f32 + k as f32 * 6.0_f32;
+                                    painter.text(
+                                        egui::pos2(meter.left(), y + 2.0_f32),
+                                        egui::Align2::LEFT_CENTER,
+                                        *ch,
+                                        egui::FontId::monospace(10.0),
+                                        TEXT_3,
                                     );
-                                    let teal = Color32::from_rgb(0x4d, 0xe8, 0xc8);
-                                    card(ui, "DOUBLER", teal, Some(&p.doubler.on), setter, |ui| {
-                                        knob(ui, &p.doubler.time, setter, teal);
-                                        knob(ui, &p.doubler.depth, setter, teal);
-                                        knob(ui, &p.doubler.width, setter, teal);
-                                        knob(ui, &p.doubler.mix, setter, teal);
-                                    });
-                                    let green = Color32::from_rgb(0x5d, 0xe0, 0x8a);
-                                    card(ui, "OUTPUT", green, None, setter, |ui| {
-                                        knob(ui, &p.output, setter, green);
-                                    });
-                                });
-                                ui.add_space(6.0_f32);
-                                ui.horizontal_top(|ui| {
-                                    let violet = Color32::from_rgb(0xb0, 0x7c, 0xff);
-                                    card(ui, "SLAP", violet, Some(&p.slap.on), setter, |ui| {
-                                        knob(ui, &p.slap.time, setter, violet);
-                                        knob(ui, &p.slap.feedback, setter, violet);
-                                        knob(ui, &p.slap.tone, setter, violet);
-                                        knob(ui, &p.slap.mix, setter, violet);
-                                    });
-                                    card(ui, "DELAY", violet, Some(&p.delay.on), setter, |ui| {
-                                        knob(ui, &p.delay.time, setter, violet);
-                                        knob(ui, &p.delay.feedback, setter, violet);
-                                        knob(ui, &p.delay.mix, setter, violet);
-                                    });
-                                    let ice = Color32::from_rgb(0xa8, 0xe6, 0xff);
-                                    card(ui, "GATED VERB", ice, Some(&p.gated.on), setter, |ui| {
-                                        knob(ui, &p.gated.size, setter, ice);
-                                        knob(ui, &p.gated.threshold, setter, ice);
-                                        knob(ui, &p.gated.hold, setter, ice);
-                                        knob(ui, &p.gated.mix, setter, ice);
-                                    });
-                                    card(ui, "SHIMMER", ice, Some(&p.shimmer.on), setter, |ui| {
-                                        knob(ui, &p.shimmer.decay, setter, ice);
-                                        knob(ui, &p.shimmer.amount, setter, ice);
-                                        knob(ui, &p.shimmer.mix, setter, ice);
-                                    });
-                                });
+                                    painter.rect_filled(
+                                        egui::Rect::from_min_size(
+                                            egui::pos2(bar_x, y),
+                                            egui::vec2(bar_w, 4.0_f32),
+                                        ),
+                                        0_u8,
+                                        TRACK,
+                                    );
+                                }
+                                painter.text(
+                                    egui::pos2(bar_x + bar_w + 10.0_f32, meter.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    "- dB",
+                                    egui::FontId::monospace(10.0),
+                                    TEXT_3,
+                                );
                             },
                         );
+
+                        // Wrap markers in the right shell margin
+                        let grid_y = content.top() + HEADER_H + HEADER_GAP;
+                        let row_step = CARD_H + CARD_GAP;
+                        for row in 1..4 {
+                            let y = grid_y + row as f32 * row_step - CARD_GAP * 0.5_f32;
+                            ui.painter().text(
+                                egui::pos2(lcd_rect.right() + 14.0_f32, y),
+                                egui::Align2::LEFT_CENTER,
+                                format!("> {:02}", row * 4 + 1),
+                                egui::FontId::monospace(10.0),
+                                TEXT_2,
+                            );
+                        }
                     });
             },
         )
@@ -1627,5 +2464,36 @@ mod tests {
             .skip(3000)
             .fold(0.0f32, |m, y| m.max(y.abs()));
         assert!(nyq < 0.01, "nyquist peak = {nyq}");
+    }
+
+    #[test]
+    fn knob_labels_fit_40px_cell() {
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput::default());
+        let labels = [
+            "Gain", "Bass", "Mid", "TREB", "Level", "Drive", "Bias", "Mix", "Tone", "THRESH",
+            "Ratio", "Attack", "REL", "MKUP", "Squash", "Age", "CEIL", "CUT", "RESO", "Size",
+            "DENS", "Spray", "Pitch", "Time", "Depth", "Width", "FDBK", "Hold", "Decay", "SHIM",
+            "Output", "DIV",
+        ];
+        for label in labels {
+            let (raw, spacing) = ctx.fonts(|f| {
+                let galley = f.layout_no_wrap(
+                    label.to_owned(),
+                    egui::FontId::monospace(10.0),
+                    TEXT_2,
+                );
+                let w = galley.size().x;
+                (w, label_spacing_for(w, label))
+            });
+            let n = label.chars().count();
+            let fitted = raw + spacing * (n - 1) as f32;
+            println!("{label}: raw={raw:.2}px spacing={spacing:.2} fitted={fitted:.2}px");
+            assert!(
+                fitted <= KNOB_CELL_W + 0.01,
+                "{label}: raw={raw:.2} spacing={spacing:.2} fitted={fitted:.2}"
+            );
+        }
+        ctx.end_pass();
     }
 }
