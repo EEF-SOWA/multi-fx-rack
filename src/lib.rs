@@ -16,7 +16,7 @@ const REPEAT_FADE_MS: f32 = 4.0;
 
 /// Serial chain: Amp -> Tube -> Dual Triode -> Drive -> Comp -> Tape -> Clipper -> Filter ->
 /// Granulizer -> Beat Repeat -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer ->
-/// Chorus -> Flanger -> Phaser -> Bitcrusher -> Widener -> Output.
+/// Chorus -> Flanger -> Phaser -> Bitcrusher -> Widener -> Tape Stop -> Output.
 pub struct MultiFxRack {
     params: Arc<RackParams>,
     sample_rate: f32,
@@ -35,6 +35,8 @@ pub struct MultiFxRack {
     phaser: extra::Phaser,
     crush: extra::Bitcrusher,
     widener: extra::Widener,
+    tapestop: extra::TapeStop,
+    shelf_eq: extra::ShelfEq,
     ramps: Ramps,
 }
 
@@ -120,8 +122,40 @@ pub struct RackParams {
     crush: CrushParams,
     #[nested(group = "Widener")]
     widener: WidenerParams,
+    #[nested(group = "Tape Stop")]
+    tapestop: TapeStopParams,
     #[id = "out"]
     output: FloatParam,
+    /// OUTPUT: macro dry/wet for every module in a card color group
+    #[id = "grp_tone"]
+    group_tone: FloatParam,
+    #[id = "grp_sat"]
+    group_sat: FloatParam,
+    #[id = "grp_dyn"]
+    group_dyn: FloatParam,
+    #[id = "grp_time"]
+    group_time: FloatParam,
+    /// OUTPUT: shelf EQ on the rack's output
+    #[id = "eq_low"]
+    eq_low: FloatParam,
+    #[id = "eq_low_hz"]
+    eq_low_hz: FloatParam,
+    #[id = "eq_high"]
+    eq_high: FloatParam,
+    #[id = "eq_high_hz"]
+    eq_high_hz: FloatParam,
+    /// RANDOM: how far each knob moves toward its random value
+    #[id = "rnd_amt"]
+    random_amount: FloatParam,
+    /// RANDOM: how widely random values spread around the middle of each knob's range
+    #[id = "rnd_range"]
+    random_range: FloatParam,
+    /// RANDOM: the chance each knob changes at all
+    #[id = "rnd_chance"]
+    random_chance: FloatParam,
+    /// RANDOM: the chance each module's on/off state flips
+    #[id = "rnd_mods"]
+    random_mods: FloatParam,
 }
 
 #[derive(Params)]
@@ -389,6 +423,17 @@ struct CrushParams {
     down: IntParam,
     #[id = "crush_mix"]
     mix: FloatParam,
+}
+
+#[derive(Params)]
+struct TapeStopParams {
+    // On engages the stop; bypassing it lets playback spin back up to live
+    #[id = "tstop_on"]
+    on: BoolParam,
+    #[id = "tstop_stop"]
+    stop: FloatParam,
+    #[id = "tstop_start"]
+    start: FloatParam,
 }
 
 #[derive(Params)]
@@ -748,6 +793,31 @@ impl Default for RackParams {
                 down: IntParam::new("Down", 1, IntRange::Linear { min: 1, max: 32 }).with_unit("x"),
                 mix: percent_param("Mix", 1.0),
             },
+            tapestop: TapeStopParams {
+                on: BoolParam::new("Tape Stop On", false),
+                stop: FloatParam::new(
+                    "Stop",
+                    800.0,
+                    FloatRange::Skewed {
+                        min: 100.0,
+                        max: 3000.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
+                )
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+                start: FloatParam::new(
+                    "Start",
+                    300.0,
+                    FloatRange::Skewed {
+                        min: 50.0,
+                        max: 2000.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
+                )
+                .with_unit(" ms")
+                .with_value_to_string(formatters::v2s_f32_rounded(0)),
+            },
             widener: WidenerParams {
                 on: BoolParam::new("Widener On", false),
                 width: FloatParam::new("Width", 1.0, FloatRange::Linear { min: 0.0, max: 2.0 })
@@ -757,6 +827,18 @@ impl Default for RackParams {
                     .with_string_to_value(formatters::s2v_f32_percentage()),
             },
             output: gain_param("Output", -30.0, 12.0),
+            group_tone: percent_param("Tone", 1.0),
+            group_sat: percent_param("Sat", 1.0),
+            group_dyn: percent_param("Dyn", 1.0),
+            group_time: percent_param("Time", 1.0),
+            eq_low: db_param("Low", 0.0, -12.0, 12.0),
+            eq_low_hz: hz_param("LoHz", 120.0, 40.0, 400.0),
+            eq_high: db_param("High", 0.0, -12.0, 12.0),
+            eq_high_hz: hz_param("HiHz", 8000.0, 2000.0, 16_000.0),
+            random_amount: percent_param("Amount", 1.0),
+            random_range: percent_param("Range", 0.8),
+            random_chance: percent_param("Chance", 1.0),
+            random_mods: percent_param("Mods", 0.0),
         }
     }
 }
@@ -782,6 +864,8 @@ impl Default for MultiFxRack {
             phaser: extra::Phaser::new(44_100.0),
             crush: extra::Bitcrusher::new(44_100.0),
             widener: extra::Widener::new(44_100.0),
+            tapestop: extra::TapeStop::new(44_100.0),
+            shelf_eq: extra::ShelfEq::new(44_100.0),
             ramps: Ramps::new(44_100.0),
         }
     }
@@ -805,7 +889,6 @@ const PANEL_FILL: Color32 = Color32::from_rgb(0x0C, 0x09, 0x17);
 const LCD_BG: Color32 = Color32::from_rgb(0x0B, 0x1C, 0x17);
 const CARD_ON: Color32 = Color32::from_rgb(0x16, 0x35, 0x2A);
 const CARD_OFF: Color32 = Color32::from_rgb(0x0C, 0x17, 0x12);
-const CARD_HOVER: Color32 = Color32::from_rgb(0x1A, 0x3B, 0x2F);
 const LCD_WELL: Color32 = Color32::from_rgb(0x09, 0x18, 0x13);
 const LCD_BORDER: Color32 = Color32::from_rgb(0x24, 0x4D, 0x3F);
 const BORDER_OFF: Color32 = Color32::from_rgb(0x1B, 0x33, 0x2A);
@@ -815,7 +898,7 @@ const KNOB_BODY: Color32 = Color32::from_rgb(0x1E, 0x3E, 0x33);
 const KNOB_BORDER: Color32 = Color32::from_rgb(0x2F, 0x63, 0x52);
 const FLOW: Color32 = Color32::from_rgb(0x4A, 0x7A, 0x66);
 
-// Text — 3 steps, all AA on CARD_ON/CARD_OFF/CARD_HOVER
+// Text — 3 steps, all AA on CARD_ON/CARD_OFF and the lit card tints
 const TEXT_1: Color32 = Color32::from_rgb(0xDF, 0xF5, 0xE9);
 const TEXT_2: Color32 = Color32::from_rgb(0xA8, 0xCD, 0xBB);
 const TEXT_3: Color32 = Color32::from_rgb(0x74, 0xA8, 0x94);
@@ -865,7 +948,7 @@ impl Group {
     }
 }
 
-pub const CHAIN: [(&str, Group); 21] = [
+pub const CHAIN: [(&str, Group); 22] = [
     ("AMP", Group::Tone),
     ("TUBE", Group::Sat),
     ("DUAL TRIODE", Group::Sat),
@@ -886,13 +969,14 @@ pub const CHAIN: [(&str, Group); 21] = [
     ("PHASER", Group::Time),
     ("BITCRUSH", Group::Sat),
     ("WIDENER", Group::Tone),
+    ("TAPE STOP", Group::Dyn),
     ("OUTPUT", Group::Out),
 ];
 
-const OUTPUT_INDEX: usize = 20;
+const OUTPUT_INDEX: usize = 21;
 
 const _: () = {
-    assert!(CHAIN.len() == 21);
+    assert!(CHAIN.len() == 22);
     assert!(matches!(CHAIN[OUTPUT_INDEX].1, Group::Out));
 };
 
@@ -918,9 +1002,9 @@ const PIP_RADIUS: f32 = 12.0;
 const PIP_SIZE: f32 = 3.0;
 const BADGE_W: f32 = 24.0;
 const BADGE_H: f32 = 14.0;
-const LED_SIZE: f32 = 4.0;
+const LAMP_RADIUS: f32 = 5.0;
 const RAIL_SLOT_GAP: f32 = 4.0;
-const RAIL_SLOT_W: f32 = 41.52;
+const RAIL_SLOT_W: f32 = 39.45;
 
 /// Decorative GBA shell, triggers, D-pad, and buttons.
 fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
@@ -1154,7 +1238,7 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
 }
 
 /// One rack module: fixed 232x112 card with a 2px group strip, index badge,
-/// ON/BYP toggle, LED and exactly five 40px knob slots.
+/// on/off lamp and exactly five 40px knob slots.
 fn card(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -1165,7 +1249,7 @@ fn card(
     setter: &ParamSetter,
     focused: bool,
     add_knobs: impl FnOnce(&mut egui::Ui, bool) -> bool,
-) {
+) -> bool {
     let mut card_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(rect)
@@ -1177,10 +1261,24 @@ fn card(
     let hit = card_ui.interact(rect, card_ui.id().with("hit"), egui::Sense::click());
     let hovered =
         card_ui.rect_contains_pointer(rect) && card_ui.ctx().dragged_id().is_none();
-    if hit.clicked() {
+    // Clicking anywhere on the card that isn't a knob turns the module on or off
+    let clicked = hit.clicked();
+    if clicked {
+        if let Some(param) = on {
+            setter.begin_set_parameter(param);
+            setter.set_parameter(param, !param.value());
+            setter.end_set_parameter(param);
+        }
         card_ui.memory_mut(|m| {
             m.data
                 .insert_temp(egui::Id::new("fxrack_focus"), index)
+        });
+    }
+    if let Some(param) = on {
+        hit.on_hover_text(if param.value() {
+            "On (click to bypass)"
+        } else {
+            "Bypassed (click to turn on)"
         });
     }
 
@@ -1191,45 +1289,33 @@ fn card(
     );
     let knob_row = egui::Rect::from_min_size(
         egui::pos2(content.left(), header.bottom() + 6.0_f32),
-        egui::vec2(content.width(), KNOB_CELL_H),
+        // Down to the card's inner edge, so the larger OUTPUT knob's value text isn't clipped
+        egui::vec2(
+            content.width(),
+            content.bottom() - header.bottom() - 6.0_f32,
+        ),
     );
 
     let badge_rect = egui::Rect::from_min_size(
         egui::pos2(header.left(), header.top() + 1.0_f32),
         egui::vec2(BADGE_W, BADGE_H),
     );
-    let led_center = egui::pos2(header.right() - LED_SIZE * 0.5, header.center().y);
-    let toggle_rect = egui::Rect::from_min_size(
-        egui::pos2(
-            header.right() - LED_SIZE - 4.0_f32 - BADGE_W,
-            header.top() + 1.0_f32,
-        ),
-        egui::vec2(BADGE_W, BADGE_H),
+    // Where the on/off lamp sits
+    let toggle_rect = egui::Rect::from_center_size(
+        egui::pos2(header.right() - CARD_HEADER_H * 0.5, header.center().y),
+        egui::vec2(CARD_HEADER_H, CARD_HEADER_H),
     );
 
-    if let Some(param) = on {
-        let toggle =
-            card_ui.interact(toggle_rect, card_ui.id().with("toggle"), egui::Sense::click());
-        if toggle.clicked() {
-            setter.begin_set_parameter(param);
-            setter.set_parameter(param, !param.value());
-            setter.end_set_parameter(param);
-            card_ui.memory_mut(|m| {
-                m.data
-                    .insert_temp(egui::Id::new("fxrack_focus"), index)
-            });
-        }
-    }
 
     let enabled = on.map_or(true, |param| param.value());
 
     let painter = card_ui.painter().with_clip_rect(rect);
+    // An enabled card lights up in its group color; a bypassed one stays dark
     let (fill, border) = if enabled {
-        if hovered || focused {
-            (CARD_HOVER, BORDER_HOVER)
-        } else {
-            (CARD_ON, group.dim())
-        }
+        let glow = if hovered || focused { 0.3 } else { 0.2 };
+        (CARD_ON.lerp_to_gamma(group.color(), glow), group.color())
+    } else if hovered || focused {
+        (CARD_OFF, BORDER_HOVER)
     } else {
         (CARD_OFF, BORDER_OFF)
     };
@@ -1288,7 +1374,12 @@ fn card(
     painter.text(
         badge_rect.center(),
         egui::Align2::CENTER_CENTER,
-        format!("{:02}", index + 1),
+        // The RANDOM card comes after the chain, so it has no number
+        if index < CHAIN.len() {
+            format!("{:02}", index + 1)
+        } else {
+            "RND".to_owned()
+        },
         egui::FontId::monospace(11.0),
         if badge_on { ON_INK } else { TEXT_3 },
     );
@@ -1307,49 +1398,17 @@ fn card(
         if enabled { TEXT_1 } else { TEXT_2 },
     );
 
-    // ON / BYP toggle
-    if on.is_none() {
-        // OUTPUT has no bypass, so it gets no toggle or LED
-    } else if enabled {
-        painter.rect_filled(toggle_rect, 0_u8, group.color());
-        painter.text(
-            toggle_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "ON",
-            egui::FontId::monospace(10.0),
-            ON_INK,
-        );
-    } else {
-        painter.rect_filled(toggle_rect, 0_u8, CARD_OFF);
-        painter.rect_stroke(
-            toggle_rect,
-            0_u8,
-            egui::Stroke::new(1.0_f32, BORDER_OFF),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            toggle_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "BYP",
-            egui::FontId::monospace(10.0),
-            TEXT_3,
-        );
-    }
-
-    // State LED
-    if on.is_none() {
-    } else if enabled {
-        painter.circle_filled(
-            led_center,
-            if active { 2.5_f32 } else { LED_SIZE * 0.5 },
-            group.color(),
-        );
-    } else {
-        painter.circle_stroke(
-            led_center,
-            LED_SIZE * 0.5,
-            egui::Stroke::new(1.0_f32, BORDER_OFF),
-        );
+    // On/off lamp: lit in the group color when on, dark when bypassed. OUTPUT has no bypass
+    if on.is_some() {
+        let c = toggle_rect.center();
+        if enabled {
+            painter.circle_filled(c, LAMP_RADIUS + 2.0_f32, group.color().gamma_multiply(0.3));
+            painter.circle_filled(c, LAMP_RADIUS, group.color());
+            painter.circle_filled(c - egui::vec2(1.5_f32, 1.5_f32), 1.5_f32, TEXT_1);
+        } else {
+            painter.circle_filled(c, LAMP_RADIUS, LCD_WELL);
+            painter.circle_stroke(c, LAMP_RADIUS, egui::Stroke::new(1.0_f32, BORDER_OFF));
+        }
     }
 
     if focused {
@@ -1366,6 +1425,7 @@ fn card(
             egui::StrokeKind::Inside,
         );
     }
+    clicked
 }
 
 /// Positioned knob inside a card's knob row.
@@ -1382,6 +1442,23 @@ fn knob_at<P: Param>(
         base + egui::vec2(slot as f32 * (KNOB_CELL_W + KNOB_GAP), 0.0_f32),
         egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
     );
+    knob_in(ui, cell, slot, 1.0, param, setter, group, enabled)
+}
+
+/// The OUTPUT knob is drawn larger; 1.3x is as big as the card's knob row fits with its labels.
+const OUTPUT_KNOB_SCALE: f32 = 1.3;
+
+#[allow(clippy::too_many_arguments)]
+fn knob_in<P: Param>(
+    ui: &mut egui::Ui,
+    cell: egui::Rect,
+    slot: usize,
+    scale: f32,
+    param: &P,
+    setter: &ParamSetter,
+    group: Group,
+    enabled: bool,
+) -> bool {
     let mut cell_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(cell)
@@ -1389,7 +1466,7 @@ fn knob_at<P: Param>(
             .id_salt(("knob", slot)),
     );
     cell_ui.set_clip_rect(cell.intersect(ui.clip_rect()));
-    knob(&mut cell_ui, param, setter, group, enabled)
+    knob(&mut cell_ui, param, setter, group, enabled, scale)
 }
 
 /// Display names for knob labels that are too wide for a 40px slot at 10px mono.
@@ -1483,10 +1560,11 @@ fn knob<P: Param>(
     setter: &ParamSetter,
     group: Group,
     enabled: bool,
+    scale: f32,
 ) -> bool {
     let cell = ui.max_rect();
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(KNOB_FACE, KNOB_FACE),
+        egui::vec2(KNOB_FACE, KNOB_FACE) * scale,
         egui::Sense::click_and_drag(),
     );
 
@@ -1549,19 +1627,20 @@ fn knob<P: Param>(
     for i in 0..num_pips {
         let t = i as f32 / (num_pips - 1) as f32;
         let a = start + sweep * t;
-        let pip_pos = center + egui::vec2(a.cos(), a.sin()) * PIP_RADIUS;
+        let pip_pos = center + egui::vec2(a.cos(), a.sin()) * PIP_RADIUS * scale;
         let pip_color = if enabled && norm >= t - 0.05_f32 {
             group.color()
         } else {
             TRACK
         };
-        let pip_rect = egui::Rect::from_center_size(pip_pos, egui::vec2(PIP_SIZE, PIP_SIZE));
+        let pip_rect =
+            egui::Rect::from_center_size(pip_pos, egui::vec2(PIP_SIZE, PIP_SIZE) * scale);
         painter.rect_filled(pip_rect, 0_u8, pip_color);
     }
 
     // Knob body
     let body_rect =
-        egui::Rect::from_center_size(center, egui::vec2(KNOB_BODY_SZ, KNOB_BODY_SZ));
+        egui::Rect::from_center_size(center, egui::vec2(KNOB_BODY_SZ, KNOB_BODY_SZ) * scale);
     painter.rect_filled(body_rect, 2_u8, KNOB_BODY);
     painter.rect_stroke(
         body_rect,
@@ -1574,7 +1653,7 @@ fn knob<P: Param>(
     let angle = start + sweep * norm;
     let dir = egui::vec2(angle.cos(), angle.sin());
     painter.line_segment(
-        [center, center + dir * 7.0_f32],
+        [center, center + dir * 7.0_f32 * scale],
         egui::Stroke::new(2.0_f32, if enabled { group.color() } else { TEXT_3 }),
     );
     painter.circle_filled(center, 2.0_f32, TEXT_1);
@@ -1707,13 +1786,18 @@ fn bypass_param(p: &RackParams, index: usize) -> Option<&BoolParam> {
         17 => Some(&p.phaser.on),
         18 => Some(&p.crush.on),
         19 => Some(&p.widener.on),
+        20 => Some(&p.tapestop.on),
         _ => None,
     }
 }
 
 /// Bypass switches and level trims are kept: randomizing them would jump the volume.
 fn is_randomizable(id: &str) -> bool {
-    !id.ends_with("_on") && !matches!(id, "out" | "amp_level" | "comp_makeup" | "drive")
+    !id.ends_with("_on")
+        && !matches!(id, "out" | "amp_level" | "comp_makeup" | "drive")
+        && !id.starts_with("rnd_")
+        && !id.starts_with("grp_")
+        && !id.starts_with("eq_")
 }
 
 /// xorshift32 step returning r in [0, 1). The seed must be non-zero or it stays zero.
@@ -1725,38 +1809,52 @@ fn xorshift(state: &mut u32) -> f32 {
     (*state >> 8) as f32 / 16_777_216.0_f32
 }
 
+/// Moves a knob `amount` (0..1) of the way from where it is toward a random value. `range` (0..1)
+/// is how much of the knob's span, centred on its middle, random values can land in.
+fn random_target(current: f32, r: f32, amount: f32, range: f32) -> f32 {
+    let target = 0.5 + (r - 0.5) * range;
+    current + (target - current) * amount
+}
+
+fn nudge<P: Param>(setter: &ParamSetter, param: &P, r: f32, amount: f32, range: f32) {
+    let v = random_target(param.unmodulated_normalized_value(), r, amount, range);
+    setter.begin_set_parameter(param);
+    setter.set_parameter_normalized(param, v);
+    setter.end_set_parameter(param);
+}
+
 fn randomize(setter: &ParamSetter, params: &RackParams, seed: u32) {
+    let amount = params.random_amount.value();
+    let range = params.random_range.value();
+    let chance = params.random_chance.value();
+    let mods = params.random_mods.value();
     let mut state = seed;
     for (id, ptr, _) in params.param_map() {
-        if !is_randomizable(&id) {
-            continue;
-        }
-        let v = 0.1_f32 + 0.8_f32 * xorshift(&mut state);
+        // Always two draws, so one knob's result doesn't depend on what Chance did to the others
+        let (pick, r) = (xorshift(&mut state), xorshift(&mut state));
+        // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
         match ptr {
-            // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
-            ParamPtr::FloatParam(ptr) => {
+            // Engaging Tape Stop at random would silence the output, so it is never flipped
+            ParamPtr::BoolParam(ptr) if pick < mods && id != "tstop_on" => {
                 let param = unsafe { &*ptr };
                 setter.begin_set_parameter(param);
-                setter.set_parameter_normalized(param, v);
-                setter.end_set_parameter(param);
-            }
-            // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
-            ParamPtr::IntParam(ptr) => {
-                let param = unsafe { &*ptr };
-                setter.begin_set_parameter(param);
-                setter.set_parameter_normalized(param, v);
+                setter.set_parameter(param, !param.value());
                 setter.end_set_parameter(param);
             }
             ParamPtr::BoolParam(_) => {}
-            // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
-            ParamPtr::EnumParam(ptr) => {
-                let param = unsafe { &*ptr };
-                setter.begin_set_parameter(param);
-                setter.set_parameter_normalized(param, v);
-                setter.end_set_parameter(param);
-            }
+            _ if !is_randomizable(&id) || pick >= chance => {}
+            ParamPtr::FloatParam(ptr) => nudge(setter, unsafe { &*ptr }, r, amount, range),
+            ParamPtr::IntParam(ptr) => nudge(setter, unsafe { &*ptr }, r, amount, range),
+            ParamPtr::EnumParam(ptr) => nudge(setter, unsafe { &*ptr }, r, amount, range),
         }
     }
+}
+
+/// Which rail number is under a point `x` pixels from the rail's left edge. A gap counts as part
+/// of the number to its left, so a drag never skips one.
+fn rail_slot(x: f32) -> Option<usize> {
+    let i = (x / (RAIL_SLOT_W + RAIL_SLOT_GAP)).floor();
+    (i >= 0.0 && (i as usize) < CHAIN.len()).then_some(i as usize)
 }
 
 /// Cytomic TPT state variable filter, lowpass output.
@@ -1880,7 +1978,7 @@ impl Plugin for MultiFxRack {
                                 painter.text(
                                     egui::pos2(header.left(), header.center().y),
                                     egui::Align2::LEFT_CENTER,
-                                    "21-SLOT STEREO FX ENGINE",
+                                    "22-SLOT STEREO FX ENGINE",
                                     egui::FontId::monospace(11.0),
                                     TEXT_2,
                                 );
@@ -1897,40 +1995,6 @@ impl Plugin for MultiFxRack {
                                     "BATTERY [||||]",
                                     egui::FontId::monospace(10.0),
                                     GRP_OUT,
-                                );
-
-                                // Global RANDOM: knobs only, bypass states are kept
-                                let random_rect = egui::Rect::from_center_size(
-                                    egui::pos2(header.right() - 120.0_f32, header.center().y),
-                                    egui::vec2(60.0_f32, 14.0_f32),
-                                );
-                                let random = ui.interact(
-                                    random_rect,
-                                    ui.id().with("random"),
-                                    egui::Sense::click(),
-                                );
-                                if random.clicked() {
-                                    let seed = ui.ctx().input(|i| i.time).to_bits() as u32 | 1;
-                                    randomize(setter, &p, seed);
-                                }
-                                let (border, ink) = if random.hovered() {
-                                    (BORDER_HOVER, TEXT_1)
-                                } else {
-                                    (BORDER_OFF, TEXT_2)
-                                };
-                                painter.rect_filled(random_rect, 0_u8, CARD_OFF);
-                                painter.rect_stroke(
-                                    random_rect,
-                                    0_u8,
-                                    egui::Stroke::new(1.0_f32, border),
-                                    egui::StrokeKind::Inside,
-                                );
-                                painter.text(
-                                    random_rect.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    "RANDOM",
-                                    egui::FontId::monospace(10.0),
-                                    ink,
                                 );
 
                                 let grid = egui::pos2(
@@ -1952,7 +2016,16 @@ impl Plugin for MultiFxRack {
                                                 col as f32 * (CARD_W + CARD_GAP),
                                                 row as f32 * row_step,
                                             ),
-                                            egui::vec2(CARD_W, CARD_H),
+                                            // OUTPUT takes the last row up to the RANDOM card
+                                            egui::vec2(
+                                                if i == OUTPUT_INDEX {
+                                                    let span = (3 - col) as f32;
+                                                    span * CARD_W + (span - 1.0) * CARD_GAP
+                                                } else {
+                                                    CARD_W
+                                                },
+                                                CARD_H,
+                                            ),
                                         );
                                         card(
                                             ui,
@@ -2071,7 +2144,104 @@ impl Plugin for MultiFxRack {
                                                     a |= knob_at(ui, 0, &p.widener.width, setter, group, on);
                                                 }
                                                 20 => {
-                                                    a |= knob_at(ui, 0, &p.output, setter, group, on);
+                                                    a |= knob_at(ui, 0, &p.tapestop.stop, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.tapestop.start, setter, group, on);
+                                                }
+                                                21 => {
+                                                    let cell = egui::Rect::from_min_size(
+                                                        ui.max_rect().min,
+                                                        egui::vec2(
+                                                            KNOB_CELL_W * OUTPUT_KNOB_SCALE,
+                                                            ui.max_rect().height(),
+                                                        ),
+                                                    );
+                                                    a |= knob_in(
+                                                        ui,
+                                                        cell,
+                                                        0,
+                                                        OUTPUT_KNOB_SCALE,
+                                                        &p.output,
+                                                        setter,
+                                                        group,
+                                                        on,
+                                                    );
+                                                    // Group macros, each in its group's color, after the Output knob
+                                                    for (k, (param, grp)) in [
+                                                        (&p.group_tone, Group::Tone),
+                                                        (&p.group_sat, Group::Sat),
+                                                        (&p.group_dyn, Group::Dyn),
+                                                        (&p.group_time, Group::Time),
+                                                    ]
+                                                    .into_iter()
+                                                    .enumerate()
+                                                    {
+                                                        let x = cell.right()
+                                                            + 16.0_f32
+                                                            + k as f32 * (KNOB_CELL_W + KNOB_GAP);
+                                                        let knob_cell = egui::Rect::from_min_size(
+                                                            egui::pos2(x, cell.top()),
+                                                            egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+                                                        );
+                                                        a |= knob_in(
+                                                            ui,
+                                                            knob_cell,
+                                                            k + 1,
+                                                            1.0,
+                                                            param,
+                                                            setter,
+                                                            grp,
+                                                            on,
+                                                        );
+                                                    }
+                                                    // Shelf EQ section, after the group macros
+                                                    let eq_left = cell.right()
+                                                        + 16.0_f32
+                                                        + 4.0_f32 * (KNOB_CELL_W + KNOB_GAP)
+                                                        + 16.0_f32;
+                                                    for (k, param) in [
+                                                        &p.eq_low,
+                                                        &p.eq_low_hz,
+                                                        &p.eq_high,
+                                                        &p.eq_high_hz,
+                                                    ]
+                                                    .into_iter()
+                                                    .enumerate()
+                                                    {
+                                                        let knob_cell = egui::Rect::from_min_size(
+                                                            egui::pos2(
+                                                                eq_left
+                                                                    + k as f32
+                                                                        * (KNOB_CELL_W + KNOB_GAP),
+                                                                cell.top(),
+                                                            ),
+                                                            egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+                                                        );
+                                                        a |= knob_in(
+                                                            ui,
+                                                            knob_cell,
+                                                            k + 5,
+                                                            1.0,
+                                                            param,
+                                                            setter,
+                                                            Group::Tone,
+                                                            on,
+                                                        );
+                                                    }
+                                                    // Dividers between the Output, group and EQ sections
+                                                    for x in
+                                                        [cell.right() + 8.0_f32, eq_left - 8.0_f32]
+                                                    {
+                                                        ui.painter().line_segment(
+                                                            [
+                                                                egui::pos2(x, cell.top() + 4.0_f32),
+                                                                egui::pos2(
+                                                                    x,
+                                                                    cell.top() + KNOB_CELL_H,
+                                                                ),
+                                                            ],
+                                                            egui::Stroke::new(1.0_f32, LCD_BORDER),
+                                                        );
+                                                    }
                                                 }
                                                 _ => {}
                                                 }
@@ -2080,6 +2250,49 @@ impl Plugin for MultiFxRack {
                                         );
                                     }
                                 }
+
+                                // RANDOM sits after OUTPUT; it isn't part of the signal chain
+                                let random_index = CHAIN.len();
+                                let random_rect = egui::Rect::from_min_size(
+                                    grid + egui::vec2(
+                                        3.0_f32 * (CARD_W + CARD_GAP),
+                                        (OUTPUT_INDEX / 4) as f32 * row_step,
+                                    ),
+                                    egui::vec2(CARD_W, CARD_H),
+                                );
+                                let rolled = card(
+                                    ui,
+                                    random_rect,
+                                    random_index,
+                                    "RANDOM",
+                                    Group::Out,
+                                    None,
+                                    setter,
+                                    focus == random_index,
+                                    |ui, on| {
+                                        let group = Group::Out;
+                                        let mut a = false;
+                                        a |= knob_at(ui, 0, &p.random_amount, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.random_range, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.random_chance, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.random_mods, setter, group, on);
+                                        a
+                                    },
+                                );
+                                if rolled {
+                                    let seed = ui.ctx().input(|i| i.time).to_bits() as u32 | 1;
+                                    randomize(setter, &p, seed);
+                                }
+                                painter.text(
+                                    egui::pos2(
+                                        random_rect.right() - CARD_BORDER - CARD_MARGIN,
+                                        random_rect.top() + CARD_BORDER + CARD_MARGIN + 10.0_f32,
+                                    ),
+                                    egui::Align2::RIGHT_CENTER,
+                                    "CLICK TO ROLL",
+                                    egui::FontId::monospace(10.0),
+                                    TEXT_2,
+                                );
 
                                 // Flow triangles: only in the 3 column gaps of each row
                                 for row in 0..6 {
@@ -2112,6 +2325,38 @@ impl Plugin for MultiFxRack {
                                     egui::pos2(content.left(), rail_top),
                                     egui::vec2(content.width(), RAIL_H),
                                 );
+                                // Click a number to turn its module on or off; drag across the
+                                // numbers to give every one the state the first one got
+                                let rail_resp =
+                                    ui.interact(rail, ui.id().with("rail"), egui::Sense::click_and_drag());
+                                let paint_id = egui::Id::new("fxrack_rail_paint");
+                                // A new press always starts a new stroke, even if no frame ran
+                                // between the last release and this press to clear the old one
+                                if ui.input(|i| i.pointer.primary_pressed()) {
+                                    ui.memory_mut(|m| m.data.remove::<bool>(paint_id));
+                                }
+                                if rail_resp.is_pointer_button_down_on() {
+                                    let slot = ui
+                                        .input(|i| i.pointer.interact_pos())
+                                        .and_then(|pos| rail_slot(pos.x - rail.left()));
+                                    if let Some(i) = slot {
+                                        if let Some(b) = bypass_param(&p, i) {
+                                            let paint = ui.memory_mut(|m| {
+                                                *m.data.get_temp_mut_or(paint_id, !b.value())
+                                            });
+                                            if b.value() != paint {
+                                                setter.begin_set_parameter(b);
+                                                setter.set_parameter(b, paint);
+                                                setter.end_set_parameter(b);
+                                            }
+                                        }
+                                        ui.memory_mut(|m| {
+                                            m.data.insert_temp(egui::Id::new("fxrack_focus"), i)
+                                        });
+                                    }
+                                } else {
+                                    ui.memory_mut(|m| m.data.remove::<bool>(paint_id));
+                                }
                                 for i in 0..CHAIN.len() {
                                     let g = CHAIN[i].1;
                                     let slot = egui::Rect::from_min_size(
@@ -2150,19 +2395,6 @@ impl Plugin for MultiFxRack {
                                         egui::FontId::monospace(10.0),
                                         if onp { ON_INK } else { TEXT_2 },
                                     );
-                                    let resp = ui.interact(
-                                        slot,
-                                        ui.id().with(("rail", i)),
-                                        egui::Sense::click(),
-                                    );
-                                    if resp.clicked() {
-                                        ui.memory_mut(|m| {
-                                            m.data.insert_temp(
-                                                egui::Id::new("fxrack_focus"),
-                                                i,
-                                            )
-                                        });
-                                    }
                                 }
                             },
                         );
@@ -2208,6 +2440,8 @@ impl Plugin for MultiFxRack {
         self.phaser = extra::Phaser::new(self.sample_rate);
         self.crush = extra::Bitcrusher::new(self.sample_rate);
         self.widener = extra::Widener::new(self.sample_rate);
+        self.tapestop = extra::TapeStop::new(self.sample_rate);
+        self.shelf_eq = extra::ShelfEq::new(self.sample_rate);
         self.ramps = Ramps::new(self.sample_rate);
         true
     }
@@ -2228,6 +2462,8 @@ impl Plugin for MultiFxRack {
         self.phaser.reset();
         self.crush.reset();
         self.widener.reset();
+        self.tapestop.reset();
+        self.shelf_eq.reset();
     }
 
     fn process(
@@ -2254,6 +2490,8 @@ impl Plugin for MultiFxRack {
         let gate_hold = (p.gated.hold.value() / 1000.0 * sr) as usize;
         let crush_bits = p.crush.bits.value() as f32;
         let crush_down = p.crush.down.value() as f32;
+        let tstop_stop_ms = p.tapestop.stop.value();
+        let tstop_start_ms = p.tapestop.start.value();
 
         for mut frame in buffer.iter_samples() {
             let cutoff = p.filter.cutoff.smoothed.next();
@@ -2267,6 +2505,12 @@ impl Plugin for MultiFxRack {
             let shimmer_amount = p.shimmer.amount.smoothed.next();
             let shimmer_mix = p.shimmer.mix.smoothed.next();
             let out_gain = p.output.smoothed.next();
+            let g = color::GroupAmounts {
+                tone: p.group_tone.smoothed.next(),
+                sat: p.group_sat.smoothed.next(),
+                dynamics: p.group_dyn.smoothed.next(),
+                time: p.group_time.smoothed.next(),
+            };
             let color_frame = color::ColorFrame {
                 amp_on: p.amp.on.value(),
                 amp_gain: db_to_gain(p.amp.gain.smoothed.next()),
@@ -2344,11 +2588,11 @@ impl Plugin for MultiFxRack {
             let mut x = input_frame(frame.iter_mut().map(|sample| *sample));
 
             // Bypassed modules are skipped entirely; while fading they crossfade dry/wet
-            self.color.process(&mut x, &color_frame);
+            self.color.process(&mut x, &color_frame, &g);
             if filter_on > 0.0 {
                 for ch in 0..2 {
                     let wet = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
-                    x[ch] += (wet - x[ch]) * filter_on;
+                    x[ch] += (wet - x[ch]) * filter_on * g.tone;
                 }
             }
             self.granulizer.process(
@@ -2357,19 +2601,23 @@ impl Plugin for MultiFxRack {
                 p.grain.density.value(),
                 grain_spray,
                 grain_rate,
-                grain_mix * grain_on,
+                grain_mix * grain_on * g.time,
                 sr,
                 grain_on > 0.0,
             );
-            self.repeater
-                .process(&mut x, repeat_on > 0.0, slice, repeat_mix * repeat_on);
+            self.repeater.process(
+                &mut x,
+                repeat_on > 0.0,
+                slice,
+                repeat_mix * repeat_on * g.dynamics,
+            );
             if doubler_on > 0.0 {
                 self.doubler.process(
                     &mut x,
                     dbl_time,
                     dbl_depth,
                     dbl_width,
-                    dbl_mix * doubler_on,
+                    dbl_mix * doubler_on * g.time,
                     sr,
                 );
             }
@@ -2379,7 +2627,7 @@ impl Plugin for MultiFxRack {
                     slap_time,
                     slap_feedback,
                     slap_tone,
-                    slap_mix * slap_on,
+                    slap_mix * slap_on * g.time,
                     sr,
                 );
             }
@@ -2388,7 +2636,7 @@ impl Plugin for MultiFxRack {
                     let buf = &mut self.delay_buf[ch];
                     let wet = fx::read_hermite(buf, read_pos);
                     buf[self.write_pos] = x[ch] + wet * feedback;
-                    x[ch] += (wet - x[ch]) * mix * delay_on;
+                    x[ch] += (wet - x[ch]) * mix * delay_on * g.time;
                 }
             }
             if gated_on > 0.0 {
@@ -2397,7 +2645,7 @@ impl Plugin for MultiFxRack {
                     gate_size,
                     gate_threshold,
                     gate_hold,
-                    gate_mix * gated_on,
+                    gate_mix * gated_on * g.dynamics,
                     sr,
                 );
             }
@@ -2406,12 +2654,17 @@ impl Plugin for MultiFxRack {
                     &mut x,
                     shimmer_decay,
                     shimmer_amount,
-                    shimmer_mix * shimmer_on,
+                    shimmer_mix * shimmer_on * g.time,
                 );
             }
             if chorus_on > 0.0 {
-                self.chorus
-                    .process(&mut x, cho_rate, cho_depth, cho_mix * chorus_on, sr);
+                self.chorus.process(
+                    &mut x,
+                    cho_rate,
+                    cho_depth,
+                    cho_mix * chorus_on * g.time,
+                    sr,
+                );
             }
             if flanger_on > 0.0 {
                 self.flanger.process(
@@ -2419,23 +2672,44 @@ impl Plugin for MultiFxRack {
                     fla_rate,
                     fla_depth,
                     fla_fb,
-                    fla_mix * flanger_on,
+                    fla_mix * flanger_on * g.time,
                     sr,
                 );
             }
             if phaser_on > 0.0 {
-                self.phaser
-                    .process(&mut x, phs_rate, phs_depth, phs_fb, phs_mix * phaser_on, sr);
+                self.phaser.process(
+                    &mut x,
+                    phs_rate,
+                    phs_depth,
+                    phs_fb,
+                    phs_mix * phaser_on * g.time,
+                    sr,
+                );
             }
             if crush_on > 0.0 {
                 self.crush
-                    .process(&mut x, crush_bits, crush_down, crush_mix * crush_on);
+                    .process(&mut x, crush_bits, crush_down, crush_mix * crush_on * g.sat);
             }
             if widen_on > 0.0 {
                 // Width eases back to 1.0 (unchanged) while bypassing
                 self.widener
-                    .process(&mut x, 1.0 + (wid_width - 1.0) * widen_on);
+                    .process(&mut x, 1.0 + (wid_width - 1.0) * widen_on * g.tone);
             }
+            // Always runs: it records the input even while out of the way, so a stop can start at once
+            self.tapestop.process(
+                &mut x,
+                p.tapestop.on.value(),
+                tstop_stop_ms,
+                tstop_start_ms,
+                sr,
+            );
+            self.shelf_eq.process(
+                &mut x,
+                p.eq_low.smoothed.next(),
+                p.eq_low_hz.smoothed.next(),
+                p.eq_high.smoothed.next(),
+                p.eq_high_hz.smoothed.next(),
+            );
 
             for (ch, sample) in frame.iter_mut().enumerate() {
                 *sample = x[ch] * out_gain;
@@ -2476,7 +2750,12 @@ impl Plugin for MultiFxRack {
         }
 
         // Feedback effects ring on after the input stops, so keep the host from suspending us
-        if p.delay.on.value() || p.shimmer.on.value() || p.slap.on.value() || p.gated.on.value() {
+        if p.delay.on.value()
+            || p.shimmer.on.value()
+            || p.slap.on.value()
+            || p.gated.on.value()
+            || p.tapestop.on.value()
+        {
             ProcessStatus::KeepAlive
         } else {
             ProcessStatus::Normal
@@ -2499,7 +2778,7 @@ fn input_frame(mut samples: impl Iterator<Item = f32>) -> fx::Frame {
 impl ClapPlugin for MultiFxRack {
     const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("21-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer, chorus, flanger, phaser, bitcrusher, widener");
+        Some("22-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer, chorus, flanger, phaser, bitcrusher, widener, tape stop");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[
@@ -2623,13 +2902,43 @@ mod tests {
 
     #[test]
     fn randomizable_skips_bypass_and_level_trims() {
-        for id in ["amp_on", "out", "amp_level", "comp_makeup", "drive"] {
+        for id in [
+            "amp_on",
+            "out",
+            "amp_level",
+            "comp_makeup",
+            "drive",
+            "rnd_amt",
+            "rnd_mods",
+        ] {
             assert!(!is_randomizable(id), "{id}");
         }
         // tube_drive shares the "drive" suffix but is not the excluded trim
         for id in ["grn_pitch", "dly_time", "tube_drive"] {
             assert!(is_randomizable(id), "{id}");
         }
+    }
+
+    #[test]
+    fn random_amount_and_range_shape_the_jump() {
+        assert_eq!(random_target(0.3, 0.9, 0.0, 0.8), 0.3);
+        // Full amount lands on the random value itself; range 0.8 maps r 0..1 onto 0.1..0.9
+        assert!((random_target(0.3, 1.0, 1.0, 0.8) - 0.9).abs() < 1e-6);
+        assert!((random_target(0.3, 0.0, 1.0, 0.8) - 0.1).abs() < 1e-6);
+        // A quarter of the way from 0.3 toward 0.9
+        assert!((random_target(0.3, 1.0, 0.25, 0.8) - 0.45).abs() < 1e-6);
+        // Range 0 always aims at the middle of the knob
+        assert!((random_target(0.3, 0.97, 1.0, 0.0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rail_slot_maps_gaps_left_and_stops_at_the_last_number() {
+        let pitch = RAIL_SLOT_W + RAIL_SLOT_GAP;
+        assert_eq!(rail_slot(0.0), Some(0));
+        assert_eq!(rail_slot(RAIL_SLOT_W + 1.0), Some(0));
+        assert_eq!(rail_slot(pitch * 3.5), Some(3));
+        assert_eq!(rail_slot(pitch * CHAIN.len() as f32), None);
+        assert_eq!(rail_slot(-1.0), None);
     }
 
     #[test]

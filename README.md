@@ -1,8 +1,8 @@
 # Multi FX Rack
 
-nih-plug (Rust) 21-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
+nih-plug (Rust) 22-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
 Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Flanger → Phaser →
-Bitcrusher → Widener → Output.
+Bitcrusher → Widener → Tape Stop → Output.
 CLAP / VST3 / standalone, GBA-style egui GUI.
 
 ## Build
@@ -18,7 +18,11 @@ cargo test
 cargo build --release && ./target/release/multi_fx_rack --backend dummy
 ```
 
-The header **RANDOM** button randomizes every knob except ON/BYP and the level trims (`out`, `amp_level`, `comp_makeup`, `drive`), keeping values within 10–90% of each knob's range.
+The OUTPUT card has a macro dry/wet knob per card color group: **Tone**, **Sat**, **Dyn** and **Time** scale the effect of every switched-on module in that group (100% leaves them as set, 0% takes them out). Tape Stop is not affected, since it stops playback rather than mixing in an effect. Next to those, a shelf EQ on the rack's output: **Low**/**LoHz** (low shelf, ±12 dB at 40–400 Hz) and **High**/**HiHz** (high shelf, ±12 dB at 2–16 kHz). At 0 dB it passes the signal through bit for bit. RANDOM leaves the group and EQ knobs alone.
+
+The **RANDOM** card at the end of the last row rolls new settings when you click it (anywhere but its knobs). It never touches the level trims (`out`, `amp_level`, `comp_makeup`, `drive`). Its knobs: **Amount** (how far each knob moves toward its random value; 100% is a fresh setting), **Range** (how much of each knob's span random values can land in, centred on its middle), **Chance** (how many knobs change at all) and **Mods** (the chance each module's on/off state flips; 0% by default, and Tape Stop is never flipped).
+
+Click a number in the rail under the cards to turn that module on or off; drag across the numbers to give each the same state the first one got.
 
 ## Validate
 
@@ -43,6 +47,7 @@ state handling, not this plugin.
 - Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
 - Flanger: 0.5-8 ms swept delay with feedback from -70% to +70% (negative moves the comb peaks onto its notches).
 - Phaser: 4 allpass stages per channel, feedback capped at 70%.
+- Tape Stop: turning it on slows playback to a halt over Stop ms (volume follows speed), bypassing it spins it back up over Start ms from the live signal and crossfades to it. The input is always recorded, so a stop can begin at any moment.
 - Bitcrusher: 2–16 bit, 1–32x sample-hold, intentionally aliasing.
 - Widener: mid/side width 0–200%.
 

@@ -1,6 +1,6 @@
 //! Chorus, phaser, bitcrusher and stereo widener. Buffers are sized in `new()`, so `process()` never allocates.
 
-use crate::fx::{mix_into, DelayLine, Frame};
+use crate::fx::{mix_into, Biquad, BiquadKind, DelayLine, Frame};
 use std::f32::consts::PI;
 
 // ---------------------------------------------------------------------------------------------
@@ -203,6 +203,153 @@ impl Bitcrusher {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Tape stop: playback slows to a halt while engaged, then spins back up from the live signal
+// ---------------------------------------------------------------------------------------------
+
+const TAPE_STOP_BUFFER_SECONDS: f32 = 4.0;
+const TAPE_STOP_LIVE_FADE_MS: f32 = 3.0;
+
+pub struct TapeStop {
+    lines: [DelayLine; 2],
+    /// Playback speed: 1 is normal, 0 is stopped
+    speed: f32,
+    /// How many extra samples the read head trails the input by. It advances `speed` per sample
+    /// while the input advances 1.
+    lag: f32,
+    /// Weight of the untouched input in the output. 1 means the module is fully out of the way.
+    live: f32,
+    max_lag: f32,
+}
+
+impl TapeStop {
+    pub fn new(sr: f32) -> Self {
+        let len = (sr * TAPE_STOP_BUFFER_SECONDS) as usize;
+        Self {
+            lines: [DelayLine::new(len), DelayLine::new(len)],
+            speed: 1.0,
+            lag: 0.0,
+            live: 1.0,
+            max_lag: len as f32 - 4.0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.lines.iter_mut().for_each(DelayLine::reset);
+        self.speed = 1.0;
+        self.lag = 0.0;
+        self.live = 1.0;
+    }
+
+    /// `engaged` slows playback to a stop over `stop_ms`; releasing it spins back up over
+    /// `start_ms`. The input is always recorded so a stop can begin at any moment.
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        engaged: bool,
+        stop_ms: f32,
+        start_ms: f32,
+        sr: f32,
+    ) {
+        let input = *frame;
+        for ch in 0..2 {
+            self.lines[ch].write(input[ch]);
+        }
+        // What played while stopped is skipped: the spin-up starts from the live signal
+        if !engaged && self.speed == 0.0 {
+            self.lag = 0.0;
+        }
+        let per_sample = |ms: f32| 1.0 / (ms * 0.001 * sr).max(1.0);
+        self.speed = if engaged {
+            (self.speed - per_sample(stop_ms)).max(0.0)
+        } else {
+            (self.speed + per_sample(start_ms)).min(1.0)
+        };
+        // Back to the live signal through a short crossfade once the spin-up is complete
+        let target = if !engaged && self.speed >= 1.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let fade = per_sample(TAPE_STOP_LIVE_FADE_MS);
+        self.live = if target > self.live {
+            (self.live + fade).min(target)
+        } else {
+            (self.live - fade).max(target)
+        };
+        if self.live >= 1.0 {
+            self.lag = 0.0;
+            return;
+        }
+        self.lag = (self.lag + 1.0 - self.speed).min(self.max_lag);
+        for ch in 0..2 {
+            // Volume follows speed, so the stop also fades out like a motor winding down
+            let delayed = self.lines[ch].read(1.0 + self.lag) * self.speed;
+            frame[ch] = input[ch] * self.live + delayed * (1.0 - self.live);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shelf EQ: a low and a high shelf on the rack's output
+// ---------------------------------------------------------------------------------------------
+
+/// How often moving EQ knobs update the filters; fewer frames between updates would zipper.
+const SHELF_UPDATE_FRAMES: u32 = 8;
+
+pub struct ShelfEq {
+    sr: f32,
+    low: [Biquad; 2],
+    high: [Biquad; 2],
+    settings: [f32; 4],
+    wait: u32,
+}
+
+impl ShelfEq {
+    pub fn new(sr: f32) -> Self {
+        Self {
+            sr,
+            low: [Biquad::default(); 2],
+            high: [Biquad::default(); 2],
+            // NaN never compares equal, so the first frame always sets the coefficients
+            settings: [f32::NAN; 4],
+            wait: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.low
+            .iter_mut()
+            .chain(&mut self.high)
+            .for_each(Biquad::reset);
+    }
+
+    /// Gains in dB, corners in Hz. At 0 dB a shelf's coefficients cancel exactly, so a flat
+    /// setting passes the signal through bit for bit.
+    pub fn process(
+        &mut self,
+        frame: &mut Frame,
+        low_db: f32,
+        low_hz: f32,
+        high_db: f32,
+        high_hz: f32,
+    ) {
+        let settings = [low_db, low_hz, high_db, high_hz];
+        if self.wait == 0 && settings != self.settings {
+            for ch in 0..2 {
+                self.low[ch].set(BiquadKind::LowShelf(low_db), low_hz, 0.707, self.sr);
+                self.high[ch].set(BiquadKind::HighShelf(high_db), high_hz, 0.707, self.sr);
+            }
+            self.settings = settings;
+            self.wait = SHELF_UPDATE_FRAMES;
+        }
+        self.wait = self.wait.saturating_sub(1);
+        for ch in 0..2 {
+            frame[ch] = self.high[ch].tick(self.low[ch].tick(frame[ch]));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Widener: mid/side width control
 // ---------------------------------------------------------------------------------------------
 
@@ -331,6 +478,134 @@ mod tests {
             // Loop gain 0.9 peaks at 1 / (1 - 0.9) = 10 on in-phase frequencies, so a 4.0 bound can't hold
             assert!(f.iter().all(|x| x.is_finite() && x.abs() < 10.5));
         }
+    }
+
+    /// Runs `frames` frames of a sine at `hz` and level `amp` through the module, returning the
+    /// left channel.
+    fn run_tape_stop(
+        t: &mut TapeStop,
+        hz: f32,
+        amp: f32,
+        engaged: bool,
+        frames: usize,
+        stop_ms: f32,
+        start_ms: f32,
+        offset: usize,
+    ) -> Vec<f32> {
+        (0..frames)
+            .map(|i| {
+                let s = amp * (2.0 * PI * hz * (offset + i) as f32 / SR).sin();
+                let mut f = [s; 2];
+                t.process(&mut f, engaged, stop_ms, start_ms, SR);
+                f[0]
+            })
+            .collect()
+    }
+
+    fn rising_zero_crossings(x: &[f32]) -> usize {
+        x.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count()
+    }
+
+    #[test]
+    fn tape_stop_is_bit_exact_until_engaged() {
+        let mut t = TapeStop::new(SR);
+        for i in 0..4_800 {
+            let x = [(i as f32 * 0.05).sin(), (i as f32 * 0.03).cos()];
+            let mut f = x;
+            t.process(&mut f, false, 800.0, 300.0, SR);
+            assert_eq!(f, x);
+        }
+    }
+
+    #[test]
+    fn tape_stop_slows_the_pitch_then_goes_silent() {
+        let mut t = TapeStop::new(SR);
+        let out = run_tape_stop(&mut t, 1000.0, 1.0, true, 48_000, 500.0, 300.0, 0);
+        let early = rising_zero_crossings(&out[..2_400]);
+        let mid = rising_zero_crossings(&out[12_000..14_400]);
+        // Halfway through a linear stop the speed is about 0.5, so the pitch is about half
+        assert!(mid * 10 < early * 7, "early {early}, mid {mid}");
+        assert!(out[26_000..].iter().all(|y| y.abs() < 1e-6));
+    }
+
+    #[test]
+    fn tape_stop_spins_back_up_to_the_live_signal() {
+        let mut t = TapeStop::new(SR);
+        // Hold on silence, then release into a signal: if the spin-up started from where the
+        // stop left off it would replay the silence, not the signal that arrived since
+        run_tape_stop(&mut t, 1000.0, 0.0, true, 96_000, 500.0, 300.0, 0);
+        let released = run_tape_stop(&mut t, 1000.0, 1.0, false, 48_000, 500.0, 300.0, 96_000);
+        let early_peak = released[..14_400]
+            .iter()
+            .fold(0.0f32, |m, y| m.max(y.abs()));
+        assert!(early_peak > 0.3, "early peak {early_peak}");
+        // And it is still spinning up, so quieter than the live signal at first
+        assert!(released[..1_200].iter().all(|y| y.abs() < 0.2));
+        let live: Vec<f32> = (0..2_400)
+            .map(|i| (2.0 * PI * 1000.0 * (96_000 + 45_600 + i) as f32 / SR).sin())
+            .collect();
+        assert_eq!(&released[45_600..], &live[..]);
+    }
+
+    #[test]
+    fn tape_stop_can_be_released_mid_stop_and_stays_bounded() {
+        let mut t = TapeStop::new(SR);
+        let mut all = vec![];
+        let mut offset = 0;
+        for (engaged, frames) in [
+            (true, 6_000),
+            (false, 3_000),
+            (true, 20_000),
+            (false, 60_000),
+        ] {
+            all.extend(run_tape_stop(
+                &mut t, 700.0, 1.0, engaged, frames, 800.0, 300.0, offset,
+            ));
+            offset += frames;
+        }
+        assert!(all.iter().all(|y| y.is_finite() && y.abs() < 1.2));
+        // Spun up and crossfaded back: the tail is the live signal again
+        let tail = all.len() - 2_400;
+        let live: Vec<f32> = (0..2_400)
+            .map(|i| (2.0 * PI * 700.0 * (tail + i) as f32 / SR).sin())
+            .collect();
+        assert_eq!(&all[tail..], &live[..]);
+    }
+
+    /// Steady-state gain of a sine through the EQ, in dB.
+    fn shelf_gain_db(hz: f32, low_db: f32, high_db: f32) -> f32 {
+        let mut eq = ShelfEq::new(SR);
+        let w = 2.0 * PI * hz / SR;
+        let mut peak = 0.0f32;
+        for i in 0..48_000 {
+            let mut f = [(w * i as f32).sin() * 0.25; 2];
+            eq.process(&mut f, low_db, 120.0, high_db, 8000.0);
+            if i > 24_000 {
+                peak = peak.max(f[0].abs());
+            }
+        }
+        20.0 * (peak / 0.25).log10()
+    }
+
+    #[test]
+    fn shelf_eq_is_bit_exact_when_flat() {
+        let mut eq = ShelfEq::new(SR);
+        for i in 0..4_800 {
+            let x = [(i as f32 * 0.05).sin(), (i as f32 * 0.031).cos()];
+            let mut f = x;
+            eq.process(&mut f, 0.0, 120.0, 0.0, 8000.0);
+            assert_eq!(f, x);
+        }
+    }
+
+    #[test]
+    fn shelf_eq_moves_only_its_own_end_of_the_spectrum() {
+        let low_boost = shelf_gain_db(30.0, 12.0, 0.0);
+        assert!((low_boost - 12.0).abs() < 0.5, "{low_boost}");
+        assert!(shelf_gain_db(1000.0, 12.0, 0.0).abs() < 1.0);
+        let high_cut = shelf_gain_db(18_000.0, 0.0, -12.0);
+        assert!((high_cut + 12.0).abs() < 1.0, "{high_cut}");
+        assert!(shelf_gain_db(500.0, 0.0, -12.0).abs() < 0.5);
     }
 
     #[test]

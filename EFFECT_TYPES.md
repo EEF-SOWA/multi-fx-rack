@@ -81,7 +81,7 @@
 |---|---|
 | ✅ Granulizer | 소리를 작은 알갱이(grain)로 쪼개서 재배열 |
 | ✅ Beat Repeat / Stutter | 박자 단위 조각을 반복 |
-| Tape Stop | 테이프 멈추듯 피치가 떨어짐 |
+| ✅ Tape Stop | 테이프 멈추듯 피치가 떨어짐 |
 | Reverser | 조각을 거꾸로 재생 |
 | Gater / Trance Gate | 리듬 패턴으로 소리를 끊음 |
 | Buffer Shuffler | 박자 조각 순서를 섞음 |
@@ -102,4 +102,4 @@ Gain, Phase invert, Mono maker, DC offset 제거, Dither, Metering (LUFS, Peak, 
 ---
 
 ### 다음 추가 후보 (이 랙 구조에 붙이기 쉬운 것)
-1. **Tape Stop / Reverser**: Beat Repeat의 히스토리 버퍼 재사용
+1. **Reverser**: Beat Repeat의 히스토리 버퍼 재사용

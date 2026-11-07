@@ -314,6 +314,25 @@ pub struct ColorFrame {
     pub clip_ceiling: f32,
 }
 
+/// Macro dry/wet per card color group, set on the OUTPUT card. 1 leaves every module as it is.
+#[derive(Clone, Copy)]
+pub struct GroupAmounts {
+    pub tone: f32,
+    pub sat: f32,
+    pub dynamics: f32,
+    pub time: f32,
+}
+
+#[cfg(test)]
+impl GroupAmounts {
+    pub const FULL: Self = Self {
+        tone: 1.0,
+        sat: 1.0,
+        dynamics: 1.0,
+        time: 1.0,
+    };
+}
+
 /// Runs a module on the frame, crossfaded against the frame's dry value by its bypass fade.
 fn with_fade(s: &mut Frame, on: f32, module: impl FnOnce(&mut Frame)) {
     if on > 0.0 {
@@ -389,14 +408,15 @@ impl ColorChain {
         self.clip_aa = [Adaa::default(); 2];
     }
 
-    pub fn process(&mut self, x: &mut Frame, c: &ColorFrame) {
-        let amp_on = self.amp_ramp.next(c.amp_on);
-        let tube_on = self.tube_ramp.next(c.tube_on);
-        let triode_on = self.triode_ramp.next(c.triode_on);
-        let drive_on = self.drive_ramp.next(c.drive_on);
-        let comp_on = self.comp_ramp.next(c.comp_on);
-        let tape_on = self.tape_ramp.next(c.tape_on);
-        let clip_on = self.clip_ramp.next(c.clip_on);
+    pub fn process(&mut self, x: &mut Frame, c: &ColorFrame, g: &GroupAmounts) {
+        // Each module's effect is its bypass fade times its group's macro amount
+        let amp_on = self.amp_ramp.next(c.amp_on) * g.tone;
+        let tube_on = self.tube_ramp.next(c.tube_on) * g.sat;
+        let triode_on = self.triode_ramp.next(c.triode_on) * g.sat;
+        let drive_on = self.drive_ramp.next(c.drive_on) * g.sat;
+        let comp_on = self.comp_ramp.next(c.comp_on) * g.dynamics;
+        let tape_on = self.tape_ramp.next(c.tape_on) * g.sat;
+        let clip_on = self.clip_ramp.next(c.clip_on) * g.sat;
         self.reset_finished_modules();
 
         // Off means untouched, not just unfiltered: with nothing on, the host's samples pass as is
@@ -662,7 +682,7 @@ mod tests {
     /// Runs one channel through the block.
     fn run_chain(chain: &mut ColorChain, c: &ColorFrame, x: f32) -> f32 {
         let mut f = [x; 2];
-        chain.process(&mut f, c);
+        chain.process(&mut f, c, &GroupAmounts::FULL);
         f[0]
     }
 
@@ -705,12 +725,28 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_group_amount_takes_its_modules_out_entirely() {
+        let mut chain = ColorChain::new(SR, 10.0);
+        let c = drive_frame(8.0);
+        let no_sat = GroupAmounts {
+            sat: 0.0,
+            ..GroupAmounts::FULL
+        };
+        for i in 0..4096 {
+            let x = [(i as f32 * 0.1).sin(), (i as f32 * 0.07).cos()];
+            let mut f = x;
+            chain.process(&mut f, &c, &no_sat);
+            assert_eq!(f, x);
+        }
+    }
+
+    #[test]
     fn all_bypassed_is_bit_exact() {
         let mut chain = ColorChain::new(SR, 10.0);
         for i in 0..4096 {
             let x = [(i as f32 * 0.1).sin(), (i as f32 * 0.07).cos()];
             let mut f = x;
-            chain.process(&mut f, &ColorFrame::default());
+            chain.process(&mut f, &ColorFrame::default(), &GroupAmounts::FULL);
             assert_eq!(f, x);
         }
     }
