@@ -33,9 +33,12 @@ state handling, not this plugin.
 
 ## DSP notes
 
-- Drive, Clipper, Tube, Dual Triode, Amp and Tape shapers use first-order ADAA (antiderivative anti-aliasing) instead of naive shaping.
-- Every module bypass crossfades over 10 ms; Beat Repeat loops crossfade over 4 ms (sin/cos).
-- Delay time is smoothed and read with linear interpolation (tape-style glide, no clicks).
+- Amp through Clipper run as one block at 4x (2x at 88.2/96 kHz, 1x above) with first-order ADAA on top. The filters are minimum-phase polyphase IIR halfbands, so there is no latency to report, but the block adds about 4 samples of group delay at 44.1/48 kHz while any of those modules is on.
+- With every module off, the host's samples pass through bit-exact.
+- The Clipper clips 3 dB under its ceiling and clamps at the ceiling after downsampling. Without the margin the downsampler overshoots by up to +3 dB on dense material; with a clamp alone it loses the oversampling's alias rejection.
+- Every module bypass crossfades over 10 ms, then its state is cleared so re-enabling never replays old audio. Beat Repeat loops crossfade over 4 ms (sin/cos).
+- Host samples are checked once on input: a NaN or Inf becomes silence instead of sticking in every filter and delay line.
+- Delay lines use 4-point Hermite interpolation. Delay time is smoothed (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.
 - Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
 - Phaser: 4 allpass stages per channel, feedback capped at 70%.

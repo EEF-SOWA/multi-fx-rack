@@ -1,14 +1,7 @@
 //! Chorus, phaser, bitcrusher and stereo widener. Buffers are sized in `new()`, so `process()` never allocates.
 
-use crate::fx::{DelayLine, Frame};
+use crate::fx::{mix_into, DelayLine, Frame};
 use std::f32::consts::PI;
-
-/// Dry/wet crossfade shared by the modules below.
-fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
-    for ch in 0..2 {
-        frame[ch] += (wet[ch] - frame[ch]) * mix;
-    }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Chorus: two sine-modulated short delays, LFOs 90 degrees apart
@@ -203,6 +196,30 @@ mod tests {
             c.process(&mut f, 10.0, 30.0, 1.0, SR);
             assert!(f.iter().all(|x| x.is_finite() && x.abs() < 4.0));
         }
+    }
+
+    #[test]
+    fn chorus_highs_do_not_wobble() {
+        // Linear interpolation wobbled 2 dB at 10 kHz as the delay swept between samples
+        let mut c = Chorus::new(SR);
+        let w = 2.0 * PI * 10_000.0 / SR;
+        let (mut lo, mut hi) = (f32::MAX, 0.0f32);
+        let mut acc = 0.0f32;
+        for i in 0..96_000 {
+            let mut f = [(w * (i % 4800) as f32).sin(); 2];
+            c.process(&mut f, 0.8, 3.0, 1.0, SR);
+            acc += f[0] * f[0];
+            if (i + 1) % 96 == 0 {
+                if i > 4_800 {
+                    let rms = (acc / 96.0).sqrt();
+                    lo = lo.min(rms);
+                    hi = hi.max(rms);
+                }
+                acc = 0.0;
+            }
+        }
+        let wobble = 20.0 * (hi / lo).log10();
+        assert!(wobble < 0.8, "wobble {wobble} dB");
     }
 
     #[test]

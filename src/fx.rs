@@ -18,13 +18,21 @@ impl Rng {
     }
 }
 
-pub fn read_lerp(buf: &[f32], pos: f32) -> f32 {
-    let i = pos.floor() as usize % buf.len();
-    let frac = pos - pos.floor();
-    buf[i] + (buf[(i + 1) % buf.len()] - buf[i]) * frac
+/// 4-point Catmull-Rom read. Linear interpolation loses 6 dB at 16 kHz halfway between samples,
+/// which a modulated delay turns into audible amplitude wobble.
+pub fn read_hermite(buf: &[f32], pos: f32) -> f32 {
+    let n = buf.len();
+    let i = pos.floor() as usize % n;
+    let t = pos - pos.floor();
+    let (xm, x0) = (buf[(i + n - 1) % n], buf[i]);
+    let (x1, x2) = (buf[(i + 1) % n], buf[(i + 2) % n]);
+    let c1 = 0.5 * (x1 - xm);
+    let c2 = xm - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+    let c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1);
+    x0 + t * (c1 + t * (c2 + t * c3))
 }
 
-fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
+pub fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
     for ch in 0..2 {
         frame[ch] += (wet[ch] - frame[ch]) * mix;
     }
@@ -34,6 +42,7 @@ fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
 pub struct Ramp {
     value: f32,
     step: f32,
+    ended: bool,
 }
 
 impl Ramp {
@@ -41,16 +50,25 @@ impl Ramp {
         Self {
             value: 0.0,
             step: 1.0 / (sr * ms / 1000.0).max(1.0),
+            ended: false,
         }
     }
 
     pub fn next(&mut self, on: bool) -> f32 {
+        let before = self.value;
         self.value = if on {
             (self.value + self.step).min(1.0)
         } else {
             (self.value - self.step).max(0.0)
         };
+        self.ended = before > 0.0 && self.value == 0.0;
         self.value
+    }
+
+    /// True only on the sample a fade-out reached zero. Bypassed modules are skipped, so this is
+    /// when to drop their state; otherwise re-enabling replays whatever they held back then.
+    pub fn ended(&self) -> bool {
+        self.ended
     }
 }
 
@@ -60,6 +78,8 @@ impl Ramp {
 pub struct Adaa {
     /// None until the first sample, so a biased shaper doesn't start with a step from 0
     x1: Option<f64>,
+    /// ln(cosh(x1)), kept so `tanh` evaluates its antiderivative once per sample instead of twice
+    f1: f64,
 }
 
 impl Adaa {
@@ -77,11 +97,20 @@ impl Adaa {
     }
 
     pub fn tanh(&mut self, x: f32) -> f32 {
-        // ln(cosh(v)) written to avoid overflow for large |v|
-        self.run(x, f64::tanh, |v| {
-            let a = v.abs();
-            a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2
-        })
+        let x = x as f64;
+        // ln(cosh(x)) written to avoid overflow for large |x|
+        let a = x.abs();
+        let f = a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2;
+        let x1 = self.x1.unwrap_or(x);
+        let dx = x - x1;
+        let y = if dx.abs() < 1e-6 {
+            (0.5 * (x + x1)).tanh()
+        } else {
+            (f - self.f1) / dx
+        };
+        self.x1 = Some(x);
+        self.f1 = f;
+        y as f32
     }
 
     pub fn hard_clip(&mut self, x: f32, ceiling: f32) -> f32 {
@@ -180,7 +209,7 @@ impl Granulizer {
         for g in self.grains.iter_mut().filter(|g| g.active) {
             let window = 0.5 - 0.5 * (2.0 * PI * g.age as f32 / g.len as f32).cos();
             for ch in 0..2 {
-                wet[ch] += read_lerp(&self.buf[ch], g.pos) * window;
+                wet[ch] += read_hermite(&self.buf[ch], g.pos) * window;
             }
             g.pos = (g.pos + g.rate) % n as f32;
             g.age += 1;
@@ -305,51 +334,65 @@ impl Allpass {
     }
 }
 
-const SHIFT_WINDOW: f32 = 2048.0;
+const SHIFT_WINDOW_SECONDS: f32 = 2048.0 / 48_000.0;
 
 /// Two-tap delay-line pitch shifter with sin² crossfades (constant-power sum).
 struct PitchShifter {
     buf: Vec<f32>,
     write: usize,
     phase: f32,
+    window: f32,
 }
 
 impl PitchShifter {
+    fn new(sr: f32) -> Self {
+        let window = (sr * SHIFT_WINDOW_SECONDS).round();
+        Self {
+            buf: vec![0.0; window as usize + 4],
+            write: 0,
+            phase: 0.0,
+            window,
+        }
+    }
+
     fn tick(&mut self, x: f32, ratio: f32) -> f32 {
         let n = self.buf.len();
         self.buf[self.write] = x;
-        self.phase = (self.phase + (1.0 - ratio) / SHIFT_WINDOW).rem_euclid(1.0);
+        self.phase = (self.phase + (1.0 - ratio) / self.window).rem_euclid(1.0);
         let mut y = 0.0;
         for offset in [0.0, 0.5] {
             let p = (self.phase + offset) % 1.0;
-            let read = (self.write as f32 - p * SHIFT_WINDOW).rem_euclid(n as f32);
-            y += read_lerp(&self.buf, read) * (PI * p).sin().powi(2);
+            let read = (self.write as f32 - p * self.window).rem_euclid(n as f32);
+            y += read_hermite(&self.buf, read) * (PI * p).sin().powi(2);
         }
         self.write = (self.write + 1) % n;
         y
     }
 }
 
-/// Freeverb-style comb + allpass network for one channel.
+/// Freeverb comb + allpass network for one channel.
 pub struct ReverbCore {
-    combs: [Comb; 4],
-    allpasses: [Allpass; 2],
+    combs: [Comb; 8],
+    allpasses: [Allpass; 4],
+    damp: f32,
 }
 
 impl ReverbCore {
-    /// Freeverb tunings at 44.1 kHz; `spread` offsets the right channel for stereo width.
-    pub fn new(sr: f32, spread: usize) -> Self {
+    /// Freeverb tunings at 44.1 kHz; `spread` offsets the right channel for stereo width. `damp` is
+    /// the comb lowpass pole at 44.1 kHz, rescaled so the highs decay the same at any sample rate.
+    pub fn new(sr: f32, spread: usize, damp: f32) -> Self {
         let scaled = |n: usize| ((n as f32 * sr / 44_100.0) as usize).max(1);
         Self {
-            combs: [1116, 1188, 1277, 1356].map(|n| Comb {
+            combs: [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617].map(|n| Comb {
                 buf: vec![0.0; scaled(n + spread)],
                 idx: 0,
                 store: 0.0,
             }),
-            allpasses: [556, 441].map(|n| Allpass {
+            allpasses: [556, 441, 341, 225].map(|n| Allpass {
                 buf: vec![0.0; scaled(n + spread)],
                 idx: 0,
             }),
+            damp: damp.powf(44_100.0 / sr),
         }
     }
 
@@ -362,8 +405,9 @@ impl ReverbCore {
     }
 
     /// `decay` 0..1 maps to comb feedback 0.7..0.98.
-    pub fn tick(&mut self, input: f32, decay: f32, damp: f32) -> f32 {
+    pub fn tick(&mut self, input: f32, decay: f32) -> f32 {
         let feedback = 0.7 + 0.28 * decay;
+        let damp = self.damp;
         let mut s: f32 = self
             .combs
             .iter_mut()
@@ -389,12 +433,8 @@ pub struct Shimmer {
 impl Shimmer {
     pub fn new(sr: f32) -> Self {
         let channel = |spread: usize| ShimmerChannel {
-            reverb: ReverbCore::new(sr, spread),
-            shifter: PitchShifter {
-                buf: vec![0.0; SHIFT_WINDOW as usize + 2],
-                write: 0,
-                phase: 0.0,
-            },
+            reverb: ReverbCore::new(sr, spread, 0.3),
+            shifter: PitchShifter::new(sr),
             feedback: 0.0,
         };
         Self {
@@ -415,8 +455,8 @@ impl Shimmer {
         let mut wet = [0.0; 2];
         for (ch, c) in self.channels.iter_mut().enumerate() {
             // tanh keeps the pitch-shifted feedback loop bounded at any setting
-            let input = 0.1 * (frame[ch] + amount * c.feedback);
-            let s = c.reverb.tick(input, decay, 0.3);
+            let input = 0.05 * (frame[ch] + amount * c.feedback);
+            let s = c.reverb.tick(input, decay);
             c.feedback = c.shifter.tick(s, 2.0).tanh();
             wet[ch] = s;
         }
@@ -454,19 +494,157 @@ impl OnePole {
     }
 }
 
-/// Removes the DC offset that asymmetric (biased) shapers produce.
-#[derive(Default, Clone, Copy)]
+/// Removes the DC offset that asymmetric (biased) shapers produce. The corner is fixed in Hz: a
+/// fixed pole radius would cut bass harder as the sample rate goes up.
+#[derive(Clone, Copy)]
 pub struct DcBlocker {
     x1: f32,
     y1: f32,
+    r: f32,
 }
 
 impl DcBlocker {
+    pub fn new(sr: f32) -> Self {
+        Self {
+            x1: 0.0,
+            y1: 0.0,
+            r: OnePole::coef(5.0, sr),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.x1 = 0.0;
+        self.y1 = 0.0;
+    }
+
     pub fn tick(&mut self, x: f32) -> f32 {
-        let y = x - self.x1 + 0.995 * self.y1;
+        let y = x - self.x1 + self.r * self.y1;
         self.x1 = x;
         self.y1 = y;
         y
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Oversampler: cascaded polyphase allpass halfbands (design from Laurent de Soras' HIIR)
+// ---------------------------------------------------------------------------------------------
+
+/// -103 dB stopband, flat to 20 kHz at 44.1 kHz.
+const HALFBAND_1: [f32; 8] = [
+    0.037_869_254,
+    0.141_089_6,
+    0.284_378_73,
+    0.440_125_98,
+    0.588_448_6,
+    0.720_505_7,
+    0.836_949_4,
+    0.945_188_9,
+];
+/// -95 dB stopband; the second stage only has to reject what the first one left far away.
+const HALFBAND_2: [f32; 3] = [0.066_870_3, 0.275_620_3, 0.676_359_8];
+
+#[derive(Clone, Copy)]
+struct Halfband<const N: usize> {
+    coefs: [f32; N],
+    state: [[f32; 2]; N],
+}
+
+impl<const N: usize> Halfband<N> {
+    fn new(coefs: [f32; N]) -> Self {
+        Self {
+            coefs,
+            state: [[0.0; 2]; N],
+        }
+    }
+
+    /// Runs the two allpass branches; coefficients alternate between them.
+    fn branches(&mut self, mut a: f32, mut b: f32) -> (f32, f32) {
+        for i in 0..N {
+            let v = if i % 2 == 0 { &mut a } else { &mut b };
+            let [x1, y1] = self.state[i];
+            let y = self.coefs[i] * (*v - y1) + x1;
+            self.state[i] = [*v, y];
+            *v = y;
+        }
+        (a, b)
+    }
+
+    fn up(&mut self, x: f32) -> [f32; 2] {
+        let (a, b) = self.branches(x, x);
+        [a, b]
+    }
+
+    fn down(&mut self, x0: f32, x1: f32) -> f32 {
+        let (a, b) = self.branches(x1, x0);
+        0.5 * (a + b)
+    }
+}
+
+pub const MAX_OVERSAMPLING: usize = 4;
+
+/// Minimum-phase, so it adds no fixed latency to report.
+// shortcut: about 4 samples (0.09 ms) of unreported group delay at 44.1/48 kHz while a color module
+// is on; report it and delay the bypass path if parallel-track alignment turns out to matter.
+pub struct Oversampler {
+    factor: usize,
+    up1: Halfband<8>,
+    up2: Halfband<3>,
+    down1: Halfband<8>,
+    down2: Halfband<3>,
+}
+
+impl Oversampler {
+    /// Enough headroom above Nyquist for strong harmonics, without spending CPU at high rates.
+    pub fn factor_for(sr: f32) -> usize {
+        if sr < 60_000.0 {
+            MAX_OVERSAMPLING
+        } else if sr < 120_000.0 {
+            2
+        } else {
+            1
+        }
+    }
+
+    pub fn new(factor: usize) -> Self {
+        Self {
+            factor,
+            up1: Halfband::new(HALFBAND_1),
+            up2: Halfband::new(HALFBAND_2),
+            down1: Halfband::new(HALFBAND_1),
+            down2: Halfband::new(HALFBAND_2),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::new(self.factor);
+    }
+
+    pub fn up(&mut self, x: f32) -> [f32; MAX_OVERSAMPLING] {
+        match self.factor {
+            1 => [x, 0.0, 0.0, 0.0],
+            2 => {
+                let [a, b] = self.up1.up(x);
+                [a, b, 0.0, 0.0]
+            }
+            _ => {
+                let [a, b] = self.up1.up(x);
+                let [c, d] = self.up2.up(a);
+                let [e, f] = self.up2.up(b);
+                [c, d, e, f]
+            }
+        }
+    }
+
+    pub fn down(&mut self, y: [f32; MAX_OVERSAMPLING]) -> f32 {
+        match self.factor {
+            1 => y[0],
+            2 => self.down1.down(y[0], y[1]),
+            _ => {
+                let a = self.down2.down(y[0], y[1]);
+                let b = self.down2.down(y[2], y[3]);
+                self.down1.down(a, b)
+            }
+        }
     }
 }
 
@@ -548,6 +726,11 @@ impl Biquad {
         self.a = [a[1] / a[0], a[2] / a[0]];
     }
 
+    /// Clears the filter state, keeping the coefficients.
+    pub fn reset(&mut self) {
+        self.z = [0.0; 2];
+    }
+
     pub fn tick(&mut self, x: f32) -> f32 {
         let y = self.b[0] * x + self.z[0];
         self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
@@ -577,9 +760,10 @@ impl DelayLine {
     /// Reads `delay` samples behind the next write position.
     pub fn read(&self, delay: f32) -> f32 {
         let n = self.buf.len() as f32;
-        read_lerp(
+        // The Hermite read touches two samples past the read point, so stay 2 behind the write head
+        read_hermite(
             &self.buf,
-            (self.write as f32 - delay.clamp(1.0, n - 2.0)).rem_euclid(n),
+            (self.write as f32 - delay.clamp(2.0, n - 3.0)).rem_euclid(n),
         )
     }
 
@@ -702,7 +886,7 @@ pub struct GatedReverb {
 impl GatedReverb {
     pub fn new(sr: f32) -> Self {
         Self {
-            reverb: [ReverbCore::new(sr, 0), ReverbCore::new(sr, 23)],
+            reverb: [ReverbCore::new(sr, 0, 0.2), ReverbCore::new(sr, 23, 0.2)],
             env: 0.0,
             hold_left: 0,
             gate: 0.0,
@@ -750,7 +934,7 @@ impl GatedReverb {
 
         let mut wet = [0.0; 2];
         for ch in 0..2 {
-            wet[ch] = self.reverb[ch].tick(frame[ch] * 0.1, size, 0.2) * self.gate;
+            wet[ch] = self.reverb[ch].tick(frame[ch] * 0.03, size) * self.gate;
         }
         for ch in 0..2 {
             frame[ch] += wet[ch] * mix;
@@ -812,6 +996,164 @@ mod tests {
         assert!([5.0, -5.0, 0.2, 40.0]
             .iter()
             .all(|&x| aa.hard_clip(x, 0.5).abs() <= 0.5 + 1e-6));
+    }
+
+    /// Steady-state gain of a sine in dB.
+    fn sine_gain_db(hz: f32, sr: f32, mut f: impl FnMut(f32) -> f32) -> f32 {
+        let w = 2.0 * PI * hz / sr;
+        let settle = sr as usize;
+        for i in 0..settle {
+            f((w * i as f32).sin() * 0.25);
+        }
+        let n = sr as usize;
+        let (mut a, mut b) = (0.0f32, 0.0f32);
+        for i in 0..n {
+            let phase = w * (settle + i) as f32;
+            let y = f(phase.sin() * 0.25);
+            a += y * phase.sin();
+            b += y * phase.cos();
+        }
+        20.0 * ((a * a + b * b).sqrt() * 2.0 / n as f32 / 0.25).log10()
+    }
+
+    #[test]
+    fn dc_blocker_leaves_bass_alone_at_any_sample_rate() {
+        for sr in [44_100.0, 96_000.0, 192_000.0] {
+            let mut d = DcBlocker::new(sr);
+            let g = sine_gain_db(40.0, sr, |x| d.tick(x));
+            assert!(g > -0.1, "40 Hz at {sr}: {g} dB");
+            let mut d = DcBlocker::new(sr);
+            let settled = (0..(sr as usize)).map(|_| d.tick(0.5)).last().unwrap();
+            assert!(settled.abs() < 1e-3, "DC at {sr}: {settled}");
+        }
+    }
+
+    #[test]
+    fn oversampler_is_flat_in_band_and_rejects_images() {
+        for (factor, sr) in [(4, 44_100.0), (2, 96_000.0), (1, 192_000.0)] {
+            let mut os = Oversampler::new(factor);
+            let g = sine_gain_db(18_000.0, sr, |x| {
+                let up = os.up(x);
+                os.down(up)
+            });
+            assert!(g.abs() < 0.01, "factor {factor}: {g} dB");
+        }
+        // A tone above the base Nyquist must not fold back into the audio band
+        let w = 2.0 * std::f64::consts::PI * 30_000.0 / 192_000.0;
+        let mut os = Oversampler::new(4);
+        let mut peak = 0.0f32;
+        for i in 0..96_000 {
+            let phase = |k: usize| (w * (4 * i + k) as f64).sin() as f32;
+            let y = os.down([phase(0), phase(1), phase(2), phase(3)]);
+            if i > 4_800 {
+                peak = peak.max(y.abs());
+            }
+        }
+        assert!(peak < 3e-5, "image peak {peak}");
+    }
+
+    #[test]
+    fn hermite_read_is_exact_on_samples_and_keeps_more_highs_than_linear() {
+        let buf: Vec<f32> = (0..64).map(|i| (i as f32 * 2.0 * PI / 3.0).sin()).collect();
+        assert!((read_hermite(&buf, 10.0) - buf[10]).abs() < 1e-5);
+        // 16 kHz at 48 kHz, halfway between samples, where the sine peaks at 0.866 of its amplitude.
+        // Linear interpolation reaches 0.433 here, Catmull-Rom 0.595
+        let mid: f32 = (20..50)
+            .map(|i| read_hermite(&buf, i as f32 + 0.5).abs())
+            .fold(0.0, f32::max);
+        assert!(mid > 0.59, "{mid}");
+    }
+
+    #[test]
+    fn ramp_reports_the_end_of_a_fade_out_once() {
+        let mut r = Ramp::new(1000.0, 2.0);
+        assert!(!r.ended());
+        r.next(true);
+        r.next(true);
+        assert!(!r.ended());
+        let ends: Vec<bool> = (0..4)
+            .map(|_| {
+                r.next(false);
+                r.ended()
+            })
+            .collect();
+        assert_eq!(ends, [false, true, false, false]);
+    }
+
+    #[test]
+    fn reset_silences_every_module_that_holds_audio() {
+        let sr = 48_000.0;
+        let mut slap = Slap::new(sr);
+        let mut gated = GatedReverb::new(sr);
+        let mut shimmer = Shimmer::new(sr);
+        let mut doubler = Doubler::new(sr);
+        for i in 0..24_000 {
+            let v = (i as f32 * 0.05).sin();
+            slap.process(&mut [v; 2], 110.0, 0.5, 4000.0, 0.5, sr);
+            gated.process(&mut [v; 2], 0.9, 0.03, 12_000, 0.5, sr);
+            shimmer.process(&mut [v; 2], 0.7, 0.5, 0.5);
+            doubler.process(&mut [v; 2], 18.0, 1.5, 1.0, 0.5, sr);
+        }
+        slap.reset();
+        gated.reset();
+        shimmer.reset();
+        doubler.reset();
+        for _ in 0..24_000 {
+            let mut f = [[0.0; 2]; 4];
+            slap.process(&mut f[0], 110.0, 0.5, 4000.0, 0.5, sr);
+            gated.process(&mut f[1], 0.9, 0.03, 12_000, 0.5, sr);
+            shimmer.process(&mut f[2], 0.7, 0.5, 0.5);
+            doubler.process(&mut f[3], 18.0, 1.5, 1.0, 0.5, sr);
+            assert!(f.iter().flatten().all(|x| *x == 0.0), "{f:?}");
+        }
+    }
+
+    /// RT60 of a burst at `hz`, from the -5 to -25 dB slope of 50 ms energy windows.
+    fn rt60_seconds(sr: f32, hz: f32, decay: f32, damp: f32) -> f32 {
+        let mut r = ReverbCore::new(sr, 0, damp);
+        let w = 2.0 * PI * hz / sr;
+        let (burst, win) = ((sr * 0.1) as usize, (sr * 0.05) as usize);
+        let mut env = vec![];
+        let mut acc = 0.0f32;
+        for i in 0..(sr * 3.0) as usize {
+            let x = if i < burst {
+                (w * i as f32).sin() * 0.05
+            } else {
+                0.0
+            };
+            let y = r.tick(x, decay);
+            acc += y * y;
+            if (i + 1) % win == 0 {
+                env.push(10.0 * (acc / win as f32).max(1e-20).log10());
+                acc = 0.0;
+            }
+        }
+        let peak = env.iter().cloned().fold(f32::MIN, f32::max);
+        let first_below = |db: f32| env.iter().position(|e| *e < peak - db).unwrap_or(env.len());
+        (first_below(25.0) - first_below(5.0)) as f32 * 0.05 * 3.0
+    }
+
+    #[test]
+    fn reverb_high_end_decays_the_same_at_any_sample_rate() {
+        let (low, high) = (
+            rt60_seconds(44_100.0, 8000.0, 0.9, 0.2),
+            rt60_seconds(192_000.0, 8000.0, 0.9, 0.2),
+        );
+        assert!((high / low - 1.0).abs() < 0.25, "RT60 {low} vs {high}");
+    }
+
+    #[test]
+    fn reverb_tail_is_dense() {
+        let sr = 48_000.0;
+        let mut r = ReverbCore::new(sr, 0, 0.2);
+        let ir: Vec<f32> = (0..24_000)
+            .map(|i| r.tick(if i == 0 { 1.0 } else { 0.0 }, 0.9))
+            .collect();
+        // Normalized echo density (Abel & Huang): 1.0 is Gaussian noise, the old 4+2 network hit 0.28
+        let seg = &ir[4_800..4_800 + 960];
+        let sd = (seg.iter().map(|x| x * x).sum::<f32>() / seg.len() as f32).sqrt();
+        let outside = seg.iter().filter(|x| x.abs() > sd).count() as f32 / seg.len() as f32;
+        assert!(outside / 0.3173 > 0.5, "density {}", outside / 0.3173);
     }
 
     #[test]

@@ -26,13 +26,7 @@ pub struct MultiFxRack {
     granulizer: fx::Granulizer,
     repeater: fx::Repeater,
     shimmer: fx::Shimmer,
-    drive_aa: [fx::Adaa; 2],
-    clip_aa: [fx::Adaa; 2],
-    amp: color::Amp,
-    tube: color::Tube,
-    triode: color::DualTriode,
-    comp: color::Compressor,
-    tape: color::Tape,
+    color: color::ColorChain,
     doubler: fx::Doubler,
     slap: fx::Slap,
     gated: fx::GatedReverb,
@@ -41,22 +35,13 @@ pub struct MultiFxRack {
     crush: extra::Bitcrusher,
     widener: extra::Widener,
     ramps: Ramps,
-    /// Shimmer state is cleared once after its bypass fade ends, so re-enabling starts clean
-    shimmer_dirty: bool,
 }
 
-/// One bypass fade per module.
+/// One bypass fade per module; the color chain keeps its own.
 struct Ramps {
-    amp: fx::Ramp,
-    tube: fx::Ramp,
-    triode: fx::Ramp,
-    comp: fx::Ramp,
-    tape: fx::Ramp,
     doubler: fx::Ramp,
     slap: fx::Ramp,
     gated: fx::Ramp,
-    drive: fx::Ramp,
-    clip: fx::Ramp,
     filter: fx::Ramp,
     grain: fx::Ramp,
     repeat: fx::Ramp,
@@ -72,16 +57,9 @@ impl Ramps {
     fn new(sr: f32) -> Self {
         let r = || fx::Ramp::new(sr, BYPASS_FADE_MS);
         Self {
-            amp: r(),
-            tube: r(),
-            triode: r(),
-            comp: r(),
-            tape: r(),
             doubler: r(),
             slap: r(),
             gated: r(),
-            drive: r(),
-            clip: r(),
             filter: r(),
             grain: r(),
             repeat: r(),
@@ -548,7 +526,7 @@ impl Default for RackParams {
                 mix: percent_param("Mix", 0.5),
             },
             drive: DriveParams {
-                on: BoolParam::new("Drive On", true),
+                on: BoolParam::new("Drive On", false),
                 amount: gain_param("Drive", 0.0, 36.0),
             },
             clipper: ClipperParams {
@@ -556,7 +534,7 @@ impl Default for RackParams {
                 ceiling: gain_param("Ceiling", -24.0, 0.0),
             },
             filter: FilterParams {
-                on: BoolParam::new("Filter On", true),
+                on: BoolParam::new("Filter On", false),
                 cutoff: FloatParam::new(
                     "Cutoff",
                     20_000.0,
@@ -746,13 +724,7 @@ impl Default for MultiFxRack {
             granulizer: fx::Granulizer::new(1),
             repeater: fx::Repeater::new(8, 0),
             shimmer: fx::Shimmer::new(44_100.0),
-            drive_aa: [fx::Adaa::default(); 2],
-            clip_aa: [fx::Adaa::default(); 2],
-            amp: color::Amp::default(),
-            tube: color::Tube::default(),
-            triode: color::DualTriode::default(),
-            comp: color::Compressor::default(),
-            tape: color::Tape::default(),
+            color: color::ColorChain::new(44_100.0, BYPASS_FADE_MS),
             doubler: fx::Doubler::new(44_100.0),
             slap: fx::Slap::new(44_100.0),
             gated: fx::GatedReverb::new(44_100.0),
@@ -761,7 +733,6 @@ impl Default for MultiFxRack {
             crush: extra::Bitcrusher::new(44_100.0),
             widener: extra::Widener::new(44_100.0),
             ramps: Ramps::new(44_100.0),
-            shimmer_dirty: false,
         }
     }
 }
@@ -2163,6 +2134,7 @@ impl Plugin for MultiFxRack {
         let repeat_fade = (self.sample_rate * REPEAT_FADE_MS / 1000.0) as usize;
         self.repeater = fx::Repeater::new(history, repeat_fade);
         self.shimmer = fx::Shimmer::new(self.sample_rate);
+        self.color = color::ColorChain::new(self.sample_rate, BYPASS_FADE_MS);
         self.doubler = fx::Doubler::new(self.sample_rate);
         self.slap = fx::Slap::new(self.sample_rate);
         self.gated = fx::GatedReverb::new(self.sample_rate);
@@ -2170,7 +2142,6 @@ impl Plugin for MultiFxRack {
         self.phaser = extra::Phaser::new(self.sample_rate);
         self.crush = extra::Bitcrusher::new(self.sample_rate);
         self.widener = extra::Widener::new(self.sample_rate);
-        self.tape.set_head_bump(self.sample_rate);
         self.ramps = Ramps::new(self.sample_rate);
         true
     }
@@ -2182,15 +2153,7 @@ impl Plugin for MultiFxRack {
         self.granulizer.reset();
         self.repeater.reset();
         self.shimmer.reset();
-        self.drive_aa = [fx::Adaa::default(); 2];
-        self.clip_aa = [fx::Adaa::default(); 2];
-        self.shimmer_dirty = false;
-        self.amp.reset();
-        self.tube.reset();
-        self.triode.reset();
-        self.comp.reset();
-        self.tape.reset();
-        self.tape.set_head_bump(self.sample_rate);
+        self.color.reset();
         self.doubler.reset();
         self.slap.reset();
         self.gated.reset();
@@ -2219,23 +2182,13 @@ impl Plugin for MultiFxRack {
         let grain_size = (p.grain.size.value() / 1000.0 * sr) as usize;
         let grain_spray = p.grain.spray.value() / 1000.0 * sr;
         let grain_rate = 2f32.powf(p.grain.pitch.value() / 12.0);
-        self.amp.set_tone(
-            &color::AmpSettings {
-                bass_db: p.amp.bass.value(),
-                mid_db: p.amp.mid.value(),
-                treble_db: p.amp.treble.value(),
-            },
-            sr,
-        );
-        let comp_attack = fx::time_coef(p.comp.attack.value(), sr);
-        let comp_release = fx::time_coef(p.comp.release.value(), sr);
+        let comp_attack_ms = p.comp.attack.value();
+        let comp_release_ms = p.comp.release.value();
         let gate_hold = (p.gated.hold.value() / 1000.0 * sr) as usize;
         let crush_bits = p.crush.bits.value() as f32;
         let crush_down = p.crush.down.value() as f32;
 
         for mut frame in buffer.iter_samples() {
-            let drive_gain = p.drive.amount.smoothed.next();
-            let ceiling = p.clipper.ceiling.smoothed.next();
             let cutoff = p.filter.cutoff.smoothed.next();
             let q = p.filter.resonance.smoothed.next();
             let grain_mix = p.grain.mix.smoothed.next();
@@ -2247,21 +2200,37 @@ impl Plugin for MultiFxRack {
             let shimmer_amount = p.shimmer.amount.smoothed.next();
             let shimmer_mix = p.shimmer.mix.smoothed.next();
             let out_gain = p.output.smoothed.next();
-            let amp_gain = db_to_gain(p.amp.gain.smoothed.next());
-            let amp_level = p.amp.level.smoothed.next();
-            let tube_drive = db_to_gain(p.tube.drive.smoothed.next());
-            let tube_bias = p.tube.bias.smoothed.next();
-            let tube_mix = p.tube.mix.smoothed.next();
-            let tri_drive = db_to_gain(p.triode.drive.smoothed.next());
-            let tri_bias = p.triode.bias.smoothed.next();
-            let tri_tone = p.triode.tone.smoothed.next();
-            let comp_threshold = p.comp.threshold.smoothed.next();
-            let comp_ratio = p.comp.ratio.smoothed.next();
-            let comp_makeup = p.comp.makeup.smoothed.next();
-            let tape_drive = db_to_gain(p.tape.drive.smoothed.next());
-            let tape_squash = p.tape.squash.smoothed.next();
-            let tape_age = p.tape.age.smoothed.next();
-            let tape_mix = p.tape.mix.smoothed.next();
+            let color_frame = color::ColorFrame {
+                amp_on: p.amp.on.value(),
+                amp_gain: db_to_gain(p.amp.gain.smoothed.next()),
+                amp_level: p.amp.level.smoothed.next(),
+                amp_bass_db: p.amp.bass.smoothed.next(),
+                amp_mid_db: p.amp.mid.smoothed.next(),
+                amp_treble_db: p.amp.treble.smoothed.next(),
+                tube_on: p.tube.on.value(),
+                tube_drive: db_to_gain(p.tube.drive.smoothed.next()),
+                tube_bias: p.tube.bias.smoothed.next(),
+                tube_mix: p.tube.mix.smoothed.next(),
+                triode_on: p.triode.on.value(),
+                triode_drive: db_to_gain(p.triode.drive.smoothed.next()),
+                triode_bias: p.triode.bias.smoothed.next(),
+                triode_tone_hz: p.triode.tone.smoothed.next(),
+                drive_on: p.drive.on.value(),
+                drive_gain: p.drive.amount.smoothed.next(),
+                comp_on: p.comp.on.value(),
+                comp_threshold_db: p.comp.threshold.smoothed.next(),
+                comp_ratio: p.comp.ratio.smoothed.next(),
+                comp_attack_ms,
+                comp_release_ms,
+                comp_makeup_db: p.comp.makeup.smoothed.next(),
+                tape_on: p.tape.on.value(),
+                tape_drive: db_to_gain(p.tape.drive.smoothed.next()),
+                tape_squash: p.tape.squash.smoothed.next(),
+                tape_age: p.tape.age.smoothed.next(),
+                tape_mix: p.tape.mix.smoothed.next(),
+                clip_on: p.clipper.on.value(),
+                clip_ceiling: p.clipper.ceiling.smoothed.next(),
+            };
             let dbl_time = p.doubler.time.smoothed.next();
             let dbl_depth = p.doubler.depth.smoothed.next();
             let dbl_width = p.doubler.width.smoothed.next();
@@ -2283,18 +2252,11 @@ impl Plugin for MultiFxRack {
             let crush_mix = p.crush.mix.smoothed.next();
             let wid_width = p.widener.width.smoothed.next();
 
-            let drive_on = self.ramps.drive.next(p.drive.on.value());
-            let clip_on = self.ramps.clip.next(p.clipper.on.value());
             let filter_on = self.ramps.filter.next(p.filter.on.value());
             let grain_on = self.ramps.grain.next(p.grain.on.value());
             let repeat_on = self.ramps.repeat.next(p.repeat.on.value());
             let delay_on = self.ramps.delay.next(p.delay.on.value());
             let shimmer_on = self.ramps.shimmer.next(p.shimmer.on.value());
-            let amp_on = self.ramps.amp.next(p.amp.on.value());
-            let tube_on = self.ramps.tube.next(p.tube.on.value());
-            let triode_on = self.ramps.triode.next(p.triode.on.value());
-            let comp_on = self.ramps.comp.next(p.comp.on.value());
-            let tape_on = self.ramps.tape.next(p.tape.on.value());
             let doubler_on = self.ramps.doubler.next(p.doubler.on.value());
             let slap_on = self.ramps.slap.next(p.slap.on.value());
             let gated_on = self.ramps.gated.next(p.gated.on.value());
@@ -2303,64 +2265,16 @@ impl Plugin for MultiFxRack {
             let crush_on = self.ramps.crush.next(p.crush.on.value());
             let widen_on = self.ramps.widen.next(p.widener.on.value());
 
-            let delay_samples = (delay_time / 1000.0 * sr).clamp(1.0, (delay_len - 2) as f32);
+            // The Hermite read touches two samples past the read point, so stay 2 behind the write
+            let delay_samples = (delay_time / 1000.0 * sr).clamp(2.0, (delay_len - 3) as f32);
             let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
 
-            let mut x: fx::Frame = [0.0; 2];
-            for (ch, sample) in frame.iter_mut().enumerate() {
-                x[ch] = *sample;
-            }
+            let mut x = input_frame(frame.iter_mut().map(|sample| *sample));
 
             // Bypassed modules are skipped entirely; while fading they crossfade dry/wet
-            if amp_on > 0.0 {
-                let dry = x;
-                self.amp.process(&mut x, amp_gain, amp_level);
-                blend(&mut x, dry, amp_on);
-            }
-            if tube_on > 0.0 {
-                self.tube
-                    .process(&mut x, tube_drive, tube_bias, tube_mix * tube_on);
-            }
-            if triode_on > 0.0 {
-                let dry = x;
-                self.triode
-                    .process(&mut x, tri_drive, tri_bias, tri_tone, sr);
-                blend(&mut x, dry, triode_on);
-            }
-            for ch in 0..2 {
-                if drive_on > 0.0 {
-                    let wet = self.drive_aa[ch].tanh(x[ch] * drive_gain);
-                    x[ch] += (wet - x[ch]) * drive_on;
-                }
-            }
-            if comp_on > 0.0 {
-                let dry = x;
-                self.comp.process(
-                    &mut x,
-                    comp_threshold,
-                    comp_ratio,
-                    comp_attack,
-                    comp_release,
-                    comp_makeup,
-                );
-                blend(&mut x, dry, comp_on);
-            }
-            if tape_on > 0.0 {
-                self.tape.process(
-                    &mut x,
-                    tape_drive,
-                    tape_squash,
-                    tape_age,
-                    tape_mix * tape_on,
-                    sr,
-                );
-            }
-            for ch in 0..2 {
-                if clip_on > 0.0 {
-                    let wet = self.clip_aa[ch].hard_clip(x[ch], ceiling);
-                    x[ch] += (wet - x[ch]) * clip_on;
-                }
-                if filter_on > 0.0 {
+            self.color.process(&mut x, &color_frame);
+            if filter_on > 0.0 {
+                for ch in 0..2 {
                     let wet = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
                     x[ch] += (wet - x[ch]) * filter_on;
                 }
@@ -2398,14 +2312,11 @@ impl Plugin for MultiFxRack {
                 );
             }
             for ch in 0..2 {
-                let buf = &mut self.delay_buf[ch];
                 if delay_on > 0.0 {
-                    let wet = fx::read_lerp(buf, read_pos);
+                    let buf = &mut self.delay_buf[ch];
+                    let wet = fx::read_hermite(buf, read_pos);
                     buf[self.write_pos] = x[ch] + wet * feedback;
                     x[ch] += (wet - x[ch]) * mix * delay_on;
-                } else {
-                    // Write silence while off so re-enabling doesn't replay a stale tail
-                    buf[self.write_pos] = 0.0;
                 }
             }
             if gated_on > 0.0 {
@@ -2425,10 +2336,6 @@ impl Plugin for MultiFxRack {
                     shimmer_amount,
                     shimmer_mix * shimmer_on,
                 );
-                self.shimmer_dirty = true;
-            } else if self.shimmer_dirty {
-                self.shimmer.reset();
-                self.shimmer_dirty = false;
             }
             if chorus_on > 0.0 {
                 self.chorus
@@ -2452,6 +2359,35 @@ impl Plugin for MultiFxRack {
                 *sample = x[ch] * out_gain;
             }
             self.write_pos = (self.write_pos + 1) % delay_len;
+
+            // Skipped modules keep their old state, so drop it or re-enabling replays stale audio
+            if self.ramps.filter.ended() {
+                self.svf = [Svf::default(); 2];
+            }
+            if self.ramps.doubler.ended() {
+                self.doubler.reset();
+            }
+            if self.ramps.slap.ended() {
+                self.slap.reset();
+            }
+            if self.ramps.delay.ended() {
+                self.delay_buf.iter_mut().for_each(|buf| buf.fill(0.0));
+            }
+            if self.ramps.gated.ended() {
+                self.gated.reset();
+            }
+            if self.ramps.shimmer.ended() {
+                self.shimmer.reset();
+            }
+            if self.ramps.chorus.ended() {
+                self.chorus.reset();
+            }
+            if self.ramps.phaser.ended() {
+                self.phaser.reset();
+            }
+            if self.ramps.crush.ended() {
+                self.crush.reset();
+            }
         }
 
         // Feedback effects ring on after the input stops, so keep the host from suspending us
@@ -2467,11 +2403,12 @@ fn db_to_gain(db: f32) -> f32 {
     util::db_to_gain(db)
 }
 
-/// Crossfades a processed frame back toward `dry` (module bypass fades).
-fn blend(x: &mut fx::Frame, dry: fx::Frame, amount: f32) {
-    for ch in 0..2 {
-        x[ch] = dry[ch] + (x[ch] - dry[ch]) * amount;
-    }
+/// Host samples validated once here: one NaN would otherwise stick in every filter and delay line
+/// until the plugin is reset. Mono input feeds both sides, or stereo modules would see it halved.
+fn input_frame(mut samples: impl Iterator<Item = f32>) -> fx::Frame {
+    let mut next = move || samples.next().map(|s| if s.is_finite() { s } else { 0.0 });
+    let left = next().unwrap_or(0.0);
+    [left, next().unwrap_or(left)]
 }
 
 impl ClapPlugin for MultiFxRack {
@@ -2514,6 +2451,25 @@ nih_export_vst3!(MultiFxRack);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_frame_blocks_non_finite_samples_and_doubles_mono() {
+        assert_eq!(input_frame([f32::NAN, 0.5].into_iter()), [0.0, 0.5]);
+        assert_eq!(
+            input_frame([f32::INFINITY, -f32::INFINITY].into_iter()),
+            [0.0, 0.0]
+        );
+        assert_eq!(input_frame([0.25].into_iter()), [0.25, 0.25]);
+    }
+
+    #[test]
+    fn a_fresh_instance_has_every_module_bypassed() {
+        for (id, ptr, _) in RackParams::default().param_map() {
+            if let ParamPtr::BoolParam(param) = ptr {
+                assert!(!unsafe { &*param }.value(), "{id} defaults to on");
+            }
+        }
+    }
 
     #[test]
     fn drag_normalized_moves_and_clamps() {
