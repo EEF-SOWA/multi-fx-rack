@@ -30,10 +30,6 @@ fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
     }
 }
 
-pub fn clip(x: f32, ceiling: f32) -> f32 {
-    x.clamp(-ceiling, ceiling)
-}
-
 /// Linear 0..1 fade used for click-free module bypass.
 pub struct Ramp {
     value: f32,
@@ -765,13 +761,6 @@ impl GatedReverb {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn clip_limits_to_ceiling() {
-        assert_eq!(clip(2.0, 0.5), 0.5);
-        assert_eq!(clip(-2.0, 0.5), -0.5);
-        assert_eq!(clip(0.25, 0.5), 0.25);
-    }
 
     #[test]
     fn repeater_loops_captured_slice() {

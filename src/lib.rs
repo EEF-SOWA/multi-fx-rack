@@ -392,7 +392,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
     )
     .with_smoother(SmoothingStyle::Logarithmic(50.0))
     .with_unit(" dB")
-    .with_value_to_string(formatters::v2s_f32_gain_to_db(2))
+    .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
     .with_string_to_value(formatters::s2v_f32_gain_to_db())
 }
 
@@ -439,7 +439,8 @@ impl Default for RackParams {
                 .with_smoother(SmoothingStyle::Linear(20.0))
                 .with_value_to_string(formatters::v2s_f32_rounded(1)),
                 attack: ms_param("Attack", 10.0, 0.1, 100.0),
-                release: ms_param("Release", 120.0, 10.0, 1000.0),
+                release: ms_param("Release", 120.0, 10.0, 1000.0)
+                    .with_value_to_string(formatters::v2s_f32_rounded(0)),
                 makeup: db_param("Makeup", 0.0, 0.0, 24.0),
             },
             tape: TapeParams {
@@ -498,7 +499,7 @@ impl Default for RackParams {
                     },
                 )
                 .with_smoother(SmoothingStyle::Logarithmic(20.0))
-                .with_value_to_string(formatters::v2s_f32_hz_then_khz(2))
+                .with_value_to_string(formatters::v2s_f32_hz_then_khz(1))
                 .with_string_to_value(formatters::s2v_f32_hz_then_khz()),
                 resonance: FloatParam::new(
                     "Resonance",
@@ -661,8 +662,6 @@ const TRACK: Color32 = Color32::from_rgb(0x1B, 0x3A, 0x30);
 const KNOB_BODY: Color32 = Color32::from_rgb(0x1E, 0x3E, 0x33);
 const KNOB_BORDER: Color32 = Color32::from_rgb(0x2F, 0x63, 0x52);
 const FLOW: Color32 = Color32::from_rgb(0x4A, 0x7A, 0x66);
-#[allow(dead_code)]
-const PEAK: Color32 = Color32::from_rgb(0xFF, 0x5A, 0x5F);
 
 // Text — 3 steps, all AA on CARD_ON/CARD_OFF/CARD_HOVER
 const TEXT_1: Color32 = Color32::from_rgb(0xDF, 0xF5, 0xE9);
@@ -682,14 +681,6 @@ const GRP_TIME: Color32 = Color32::from_rgb(0xB0, 0x7C, 0xFF);
 const GRP_TIME_DIM: Color32 = Color32::from_rgb(0x6A, 0x4A, 0x99);
 const GRP_OUT: Color32 = Color32::from_rgb(0x3D, 0xF0, 0x5A);
 const GRP_OUT_DIM: Color32 = Color32::from_rgb(0x24, 0x90, 0x36);
-
-// Backward-compatible aliases
-#[allow(dead_code)]
-const LCD_CARD: Color32 = CARD_ON;
-#[allow(dead_code)]
-const LCD_TEXT: Color32 = TEXT_1;
-#[allow(dead_code)]
-const LCD_TEXT_DIM: Color32 = TEXT_3;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Group {
@@ -741,10 +732,6 @@ pub const CHAIN: [(&str, Group); 16] = [
     ("OUTPUT", Group::Out),
 ];
 
-pub const fn chain_slot(i: usize) -> (usize, usize) {
-    (i / 4, i % 4)
-}
-
 const OUTPUT_INDEX: usize = 15;
 
 const _: () = {
@@ -760,10 +747,6 @@ const HEADER_H: f32 = 16.0;
 const HEADER_GAP: f32 = 8.0;
 const RAIL_H: f32 = 16.0;
 const RAIL_GAP: f32 = 8.0;
-const METER_GAP: f32 = 4.0;
-const METER_H: f32 = 12.0;
-#[allow(dead_code)]
-const BOTTOM_PAD: f32 = 4.0;
 const CARD_BORDER: f32 = 2.0;
 const CARD_MARGIN: f32 = 6.0;
 const RADIUS_CARD: u8 = 2;
@@ -773,7 +756,6 @@ const KNOB_CELL_H: f32 = 64.0;
 const KNOB_CELL_W: f32 = 40.0;
 const KNOB_GAP: f32 = 4.0;
 const KNOB_FACE: f32 = 36.0;
-#[allow(dead_code)]
 const KNOB_BODY_SZ: f32 = 16.0;
 const PIP_RADIUS: f32 = 12.0;
 const PIP_SIZE: f32 = 3.0;
@@ -903,8 +885,8 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         b_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
         "B",
-        egui::FontId::monospace(9.0),
-        SHELL_LIGHT,
+        egui::FontId::monospace(10.0),
+        TEXT_2,
     );
 
     painter.circle_filled(a_center, 12.0_f32, BTN_FACE_A);
@@ -913,8 +895,8 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         a_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
         "A",
-        egui::FontId::monospace(9.0),
-        SHELL_LIGHT,
+        egui::FontId::monospace(10.0),
+        TEXT_2,
     );
 
     // Speaker grille holes
@@ -946,11 +928,11 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         egui::StrokeKind::Inside,
     );
     painter.text(
-        select_rect.center() + egui::vec2(0.0_f32, -8.0_f32),
+        select_rect.center() + egui::vec2(0.0_f32, -10.0_f32),
         egui::Align2::CENTER_CENTER,
         "SELECT",
-        egui::FontId::monospace(9.0),
-        SHELL_LIGHT,
+        egui::FontId::monospace(10.0),
+        TEXT_2,
     );
 
     painter.rect_filled(start_rect, 4_u8, BTN_DARK);
@@ -961,11 +943,11 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         egui::StrokeKind::Inside,
     );
     painter.text(
-        start_rect.center() + egui::vec2(0.0_f32, -8.0_f32),
+        start_rect.center() + egui::vec2(0.0_f32, -10.0_f32),
         egui::Align2::CENTER_CENTER,
         "START",
-        egui::FontId::monospace(9.0),
-        SHELL_LIGHT,
+        egui::FontId::monospace(10.0),
+        TEXT_2,
     );
 }
 
@@ -992,7 +974,7 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
         led_pos + egui::vec2(10.0_f32, 0.0_f32),
         egui::Align2::LEFT_CENTER,
         "POWER",
-        egui::FontId::monospace(9.0),
+        egui::FontId::monospace(10.0),
         TEXT_3,
     );
 
@@ -1036,7 +1018,8 @@ fn card(
     card_ui.set_clip_rect(rect.intersect(ui.clip_rect()));
 
     let hit = card_ui.interact(rect, card_ui.id().with("hit"), egui::Sense::click());
-    let hovered = hit.hovered();
+    let hovered =
+        card_ui.rect_contains_pointer(rect) && card_ui.ctx().dragged_id().is_none();
     if hit.clicked() {
         card_ui.memory_mut(|m| {
             m.data
@@ -1067,17 +1050,18 @@ fn card(
         egui::vec2(BADGE_W, BADGE_H),
     );
 
-    let toggle = card_ui.interact(toggle_rect, card_ui.id().with("toggle"), egui::Sense::click());
-    if toggle.clicked() {
-        if let Some(param) = on {
+    if let Some(param) = on {
+        let toggle =
+            card_ui.interact(toggle_rect, card_ui.id().with("toggle"), egui::Sense::click());
+        if toggle.clicked() {
             setter.begin_set_parameter(param);
             setter.set_parameter(param, !param.value());
             setter.end_set_parameter(param);
+            card_ui.memory_mut(|m| {
+                m.data
+                    .insert_temp(egui::Id::new("fxrack_focus"), index)
+            });
         }
-        card_ui.memory_mut(|m| {
-            m.data
-                .insert_temp(egui::Id::new("fxrack_focus"), index)
-        });
     }
 
     let enabled = on.map_or(true, |param| param.value());
@@ -1167,7 +1151,9 @@ fn card(
     );
 
     // ON / BYP toggle
-    if enabled {
+    if on.is_none() {
+        // OUTPUT has no bypass, so it gets no toggle or LED
+    } else if enabled {
         painter.rect_filled(toggle_rect, 0_u8, group.color());
         painter.text(
             toggle_rect.center(),
@@ -1194,7 +1180,8 @@ fn card(
     }
 
     // State LED
-    if enabled {
+    if on.is_none() {
+    } else if enabled {
         painter.circle_filled(
             led_center,
             if active { 2.5_f32 } else { LED_SIZE * 0.5 },
@@ -1251,16 +1238,16 @@ fn knob_at<P: Param>(
 /// Display names for knob labels that are too wide for a 40px slot at 10px mono.
 fn label_display(name: &str) -> &str {
     match name {
-        "Threshold" => "THRESH",
-        "Resonance" => "RESO",
-        "Feedback" => "FDBK",
-        "Release" => "REL",
-        "Density" => "DENS",
-        "Shimmer" => "SHIM",
-        "Ceiling" => "CEIL",
-        "Makeup" => "MKUP",
-        "Treble" => "TREB",
-        "Cutoff" => "CUT",
+        "Threshold" => "Thresh",
+        "Resonance" => "Reso",
+        "Feedback" => "Fdbk",
+        "Release" => "Rel",
+        "Density" => "Dens",
+        "Shimmer" => "Shim",
+        "Ceiling" => "Ceil",
+        "Makeup" => "Mkup",
+        "Treble" => "Treb",
+        "Cutoff" => "Cut",
         other => other,
     }
 }
@@ -1312,6 +1299,10 @@ fn draw_text(
     painter.galley(pos, galley, color);
 }
 
+fn drag_normalized(current: f32, delta_y: f32) -> f32 {
+    (current - delta_y * 0.005_f32).clamp(0.0_f32, 1.0_f32)
+}
+
 /// Rotary knob in a 40x64 cell: 36x36 well, 9 pips at r=12, 16x16 body.
 /// Returns true while the knob is being dragged.
 fn knob<P: Param>(
@@ -1327,13 +1318,19 @@ fn knob<P: Param>(
         egui::Sense::click_and_drag(),
     );
 
+    // Tracked unsnapped: reading the param back would undo small moves on stepped params
+    let drag_id = response.id.with("drag");
     if response.drag_started() {
         setter.begin_set_parameter(param);
+        let start = param.unmodulated_normalized_value();
+        ui.memory_mut(|m| m.data.insert_temp(drag_id, start));
     }
     if response.dragged() {
-        let normalized = (param.unmodulated_normalized_value()
-            - response.drag_delta().y * 0.005_f32)
-            .clamp(0.0_f32, 1.0_f32);
+        let current: f32 = ui
+            .memory(|m| m.data.get_temp(drag_id))
+            .unwrap_or_else(|| param.unmodulated_normalized_value());
+        let normalized = drag_normalized(current, response.drag_delta().y);
+        ui.memory_mut(|m| m.data.insert_temp(drag_id, normalized));
         setter.set_parameter_normalized(param, normalized);
     }
     if response.drag_stopped() {
@@ -1694,8 +1691,7 @@ impl Plugin for MultiFxRack {
                                 for row in 0..4 {
                                     for col in 0..4 {
                                         let i = row * 4 + col;
-                                        let group = CHAIN[i].1;
-                                        let title = CHAIN[i].0;
+                                        let (title, group) = CHAIN[i];
                                         let card_rect = egui::Rect::from_min_size(
                                             grid + egui::vec2(
                                                 col as f32 * (CARD_W + CARD_GAP),
@@ -1703,288 +1699,105 @@ impl Plugin for MultiFxRack {
                                             ),
                                             egui::vec2(CARD_W, CARD_H),
                                         );
-                                        let focused = focus == i;
-                                        match i {
-                                            0 => card(
-                                                ui,
-                                                card_rect,
-                                                0,
-                                                title,
-                                                group,
-                                                Some(&p.amp.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                        card(
+                                            ui,
+                                            card_rect,
+                                            i,
+                                            title,
+                                            group,
+                                            bypass_param(&p, i),
+                                            setter,
+                                            focus == i,
+                                            |ui, on| {
+                                                let mut a = false;
+                                                match i {
+                                                0 => {
                                                     a |= knob_at(ui, 0, &p.amp.gain, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.amp.bass, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.amp.mid, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.amp.treble, setter, group, on);
                                                     a |= knob_at(ui, 4, &p.amp.level, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            1 => card(
-                                                ui,
-                                                card_rect,
-                                                1,
-                                                title,
-                                                group,
-                                                Some(&p.tube.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                1 => {
                                                     a |= knob_at(ui, 0, &p.tube.drive, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.tube.bias, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.tube.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            2 => card(
-                                                ui,
-                                                card_rect,
-                                                2,
-                                                title,
-                                                group,
-                                                Some(&p.triode.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                2 => {
                                                     a |= knob_at(ui, 0, &p.triode.drive, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.triode.bias, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.triode.tone, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            3 => card(
-                                                ui,
-                                                card_rect,
-                                                3,
-                                                title,
-                                                group,
-                                                Some(&p.drive.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                3 => {
                                                     a |= knob_at(ui, 0, &p.drive.amount, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            4 => card(
-                                                ui,
-                                                card_rect,
-                                                4,
-                                                title,
-                                                group,
-                                                Some(&p.comp.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                4 => {
                                                     a |= knob_at(ui, 0, &p.comp.threshold, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.comp.ratio, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.comp.attack, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.comp.release, setter, group, on);
                                                     a |= knob_at(ui, 4, &p.comp.makeup, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            5 => card(
-                                                ui,
-                                                card_rect,
-                                                5,
-                                                title,
-                                                group,
-                                                Some(&p.tape.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                5 => {
                                                     a |= knob_at(ui, 0, &p.tape.drive, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.tape.squash, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.tape.age, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.tape.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            6 => card(
-                                                ui,
-                                                card_rect,
-                                                6,
-                                                title,
-                                                group,
-                                                Some(&p.clipper.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                6 => {
                                                     a |= knob_at(ui, 0, &p.clipper.ceiling, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            7 => card(
-                                                ui,
-                                                card_rect,
-                                                7,
-                                                title,
-                                                group,
-                                                Some(&p.filter.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                7 => {
                                                     a |= knob_at(ui, 0, &p.filter.cutoff, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.filter.resonance, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            8 => card(
-                                                ui,
-                                                card_rect,
-                                                8,
-                                                title,
-                                                group,
-                                                Some(&p.grain.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                8 => {
                                                     a |= knob_at(ui, 0, &p.grain.size, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.grain.density, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.grain.spray, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.grain.pitch, setter, group, on);
                                                     a |= knob_at(ui, 4, &p.grain.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            9 => card(
-                                                ui,
-                                                card_rect,
-                                                9,
-                                                title,
-                                                group,
-                                                Some(&p.repeat.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = division_at(
-                                                        ui,
-                                                        0,
-                                                        &p.repeat.division,
-                                                        setter,
-                                                        group,
-                                                        on,
-                                                    );
+                                                }
+                                                9 => {
+                                                    a |= division_at(ui, 0, &p.repeat.division, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.repeat.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            10 => card(
-                                                ui,
-                                                card_rect,
-                                                10,
-                                                title,
-                                                group,
-                                                Some(&p.doubler.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                10 => {
                                                     a |= knob_at(ui, 0, &p.doubler.time, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.doubler.depth, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.doubler.width, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.doubler.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            11 => card(
-                                                ui,
-                                                card_rect,
-                                                11,
-                                                title,
-                                                group,
-                                                Some(&p.slap.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                11 => {
                                                     a |= knob_at(ui, 0, &p.slap.time, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.slap.feedback, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.slap.tone, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.slap.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            12 => card(
-                                                ui,
-                                                card_rect,
-                                                12,
-                                                title,
-                                                group,
-                                                Some(&p.delay.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                12 => {
                                                     a |= knob_at(ui, 0, &p.delay.time, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.delay.feedback, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.delay.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            13 => card(
-                                                ui,
-                                                card_rect,
-                                                13,
-                                                title,
-                                                group,
-                                                Some(&p.gated.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                13 => {
                                                     a |= knob_at(ui, 0, &p.gated.size, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.gated.threshold, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.gated.hold, setter, group, on);
                                                     a |= knob_at(ui, 3, &p.gated.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            14 => card(
-                                                ui,
-                                                card_rect,
-                                                14,
-                                                title,
-                                                group,
-                                                Some(&p.shimmer.on),
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    let mut a = false;
+                                                }
+                                                14 => {
                                                     a |= knob_at(ui, 0, &p.shimmer.decay, setter, group, on);
                                                     a |= knob_at(ui, 1, &p.shimmer.amount, setter, group, on);
                                                     a |= knob_at(ui, 2, &p.shimmer.mix, setter, group, on);
-                                                    a
-                                                },
-                                            ),
-                                            15 => card(
-                                                ui,
-                                                card_rect,
-                                                15,
-                                                title,
-                                                group,
-                                                None,
-                                                setter,
-                                                focused,
-                                                |ui, on| {
-                                                    knob_at(ui, 0, &p.output, setter, group, on)
-                                                },
-                                            ),
-                                            _ => {}
-                                        }
+                                                }
+                                                15 => {
+                                                    a |= knob_at(ui, 0, &p.output, setter, group, on);
+                                                }
+                                                _ => {}
+                                                }
+                                                a
+                                            },
+                                        );
                                     }
                                 }
 
@@ -2068,40 +1881,6 @@ impl Plugin for MultiFxRack {
                                         });
                                     }
                                 }
-
-                                // Meters: honest 0-lit segments
-                                let meter_top = rail.bottom() + METER_GAP;
-                                let meter = egui::Rect::from_min_size(
-                                    egui::pos2(content.left(), meter_top),
-                                    egui::vec2(content.width(), METER_H),
-                                );
-                                let bar_x = meter.left() + 14.0_f32;
-                                let bar_w = content.width() - 80.0_f32;
-                                for (k, ch) in ["L", "R"].iter().enumerate() {
-                                    let y = meter.top() + 1.0_f32 + k as f32 * 6.0_f32;
-                                    painter.text(
-                                        egui::pos2(meter.left(), y + 2.0_f32),
-                                        egui::Align2::LEFT_CENTER,
-                                        *ch,
-                                        egui::FontId::monospace(10.0),
-                                        TEXT_3,
-                                    );
-                                    painter.rect_filled(
-                                        egui::Rect::from_min_size(
-                                            egui::pos2(bar_x, y),
-                                            egui::vec2(bar_w, 4.0_f32),
-                                        ),
-                                        0_u8,
-                                        TRACK,
-                                    );
-                                }
-                                painter.text(
-                                    egui::pos2(bar_x + bar_w + 10.0_f32, meter.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    "- dB",
-                                    egui::FontId::monospace(10.0),
-                                    TEXT_3,
-                                );
                             },
                         );
 
@@ -2450,6 +2229,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn slow_drag_accumulates_past_a_pitch_step() {
+        // One pitch step is 1/24 of the range; 1 px per frame must still get there
+        let moved = (0..9).fold(0.5, |v, _| drag_normalized(v, -1.0));
+        assert!(moved - 0.5 > 1.0 / 24.0, "moved = {moved}");
+        assert_eq!(drag_normalized(0.999, -10.0), 1.0);
+    }
+
+    #[test]
     fn lowpass_passes_dc_and_blocks_nyquist() {
         let mut svf = Svf::default();
         let dc = (0..4000)
@@ -2471,9 +2258,9 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.begin_pass(egui::RawInput::default());
         let labels = [
-            "Gain", "Bass", "Mid", "TREB", "Level", "Drive", "Bias", "Mix", "Tone", "THRESH",
-            "Ratio", "Attack", "REL", "MKUP", "Squash", "Age", "CEIL", "CUT", "RESO", "Size",
-            "DENS", "Spray", "Pitch", "Time", "Depth", "Width", "FDBK", "Hold", "Decay", "SHIM",
+            "Gain", "Bass", "Mid", "Treb", "Level", "Drive", "Bias", "Mix", "Tone", "Thresh",
+            "Ratio", "Attack", "Rel", "Mkup", "Squash", "Age", "Ceil", "Cut", "Reso", "Size",
+            "Dens", "Spray", "Pitch", "Time", "Depth", "Width", "Fdbk", "Hold", "Decay", "Shim",
             "Output", "DIV",
         ];
         for label in labels {
