@@ -5,6 +5,7 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 mod color;
+mod extra;
 mod fx;
 
 const MAX_DELAY_SECONDS: f32 = 2.0;
@@ -14,7 +15,8 @@ const BYPASS_FADE_MS: f32 = 10.0;
 const REPEAT_FADE_MS: f32 = 4.0;
 
 /// Serial chain: Amp -> Tube -> Dual Triode -> Drive -> Comp -> Tape -> Clipper -> Filter ->
-/// Granulizer -> Beat Repeat -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer -> Output.
+/// Granulizer -> Beat Repeat -> Doubler -> Slap -> Delay -> Gated Reverb -> Shimmer ->
+/// Chorus -> Phaser -> Bitcrusher -> Widener -> Output.
 pub struct MultiFxRack {
     params: Arc<RackParams>,
     sample_rate: f32,
@@ -34,6 +36,10 @@ pub struct MultiFxRack {
     doubler: fx::Doubler,
     slap: fx::Slap,
     gated: fx::GatedReverb,
+    chorus: extra::Chorus,
+    phaser: extra::Phaser,
+    crush: extra::Bitcrusher,
+    widener: extra::Widener,
     ramps: Ramps,
     /// Shimmer state is cleared once after its bypass fade ends, so re-enabling starts clean
     shimmer_dirty: bool,
@@ -56,6 +62,10 @@ struct Ramps {
     repeat: fx::Ramp,
     delay: fx::Ramp,
     shimmer: fx::Ramp,
+    chorus: fx::Ramp,
+    phaser: fx::Ramp,
+    crush: fx::Ramp,
+    widen: fx::Ramp,
 }
 
 impl Ramps {
@@ -77,13 +87,17 @@ impl Ramps {
             repeat: r(),
             delay: r(),
             shimmer: r(),
+            chorus: r(),
+            phaser: r(),
+            crush: r(),
+            widen: r(),
         }
     }
 }
 
 #[derive(Params)]
 pub struct RackParams {
-    #[persist = "editor-state-v2"]
+    #[persist = "editor-state-v3"]
     editor_state: Arc<EguiState>,
     #[nested(group = "Amp")]
     amp: AmpParams,
@@ -115,6 +129,14 @@ pub struct RackParams {
     gated: GatedParams,
     #[nested(group = "Shimmer")]
     shimmer: ShimmerParams,
+    #[nested(group = "Chorus")]
+    chorus: ChorusParams,
+    #[nested(group = "Phaser")]
+    phaser: PhaserParams,
+    #[nested(group = "Bitcrusher")]
+    crush: CrushParams,
+    #[nested(group = "Widener")]
+    widener: WidenerParams,
     #[id = "out"]
     output: FloatParam,
 }
@@ -334,6 +356,52 @@ struct GatedParams {
     mix: FloatParam,
 }
 
+#[derive(Params)]
+struct ChorusParams {
+    #[id = "cho_on"]
+    on: BoolParam,
+    #[id = "cho_rate"]
+    rate: FloatParam,
+    #[id = "cho_depth"]
+    depth: FloatParam,
+    #[id = "cho_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct PhaserParams {
+    #[id = "phs_on"]
+    on: BoolParam,
+    #[id = "phs_rate"]
+    rate: FloatParam,
+    #[id = "phs_depth"]
+    depth: FloatParam,
+    #[id = "phs_fb"]
+    feedback: FloatParam,
+    #[id = "phs_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct CrushParams {
+    #[id = "crush_on"]
+    on: BoolParam,
+    #[id = "crush_bits"]
+    bits: IntParam,
+    #[id = "crush_down"]
+    down: IntParam,
+    #[id = "crush_mix"]
+    mix: FloatParam,
+}
+
+#[derive(Params)]
+struct WidenerParams {
+    #[id = "wid_on"]
+    on: BoolParam,
+    #[id = "wid_width"]
+    width: FloatParam,
+}
+
 /// Plain-dB parameter (for thresholds and tone EQ, where the dB value itself is used).
 fn db_param(name: &str, default: f32, min: f32, max: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Linear { min, max })
@@ -399,7 +467,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(1260, 640),
+            editor_state: EguiState::from_size(1260, 760),
             amp: AmpParams {
                 on: BoolParam::new("Amp On", false),
                 gain: db_param("Gain", 18.0, 0.0, 40.0),
@@ -602,6 +670,65 @@ impl Default for RackParams {
                 amount: percent_param("Shimmer", 0.5),
                 mix: percent_param("Mix", 0.35),
             },
+            chorus: ChorusParams {
+                on: BoolParam::new("Chorus On", false),
+                rate: FloatParam::new(
+                    "Rate",
+                    0.8,
+                    FloatRange::Skewed {
+                        min: 0.1,
+                        max: 8.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" Hz")
+                .with_value_to_string(formatters::v2s_f32_rounded(1)),
+                depth: ms_param("Depth", 3.0, 0.5, 8.0),
+                mix: percent_param("Mix", 0.5),
+            },
+            phaser: PhaserParams {
+                on: BoolParam::new("Phaser On", false),
+                rate: FloatParam::new(
+                    "Rate",
+                    0.4,
+                    FloatRange::Skewed {
+                        min: 0.05,
+                        max: 5.0,
+                        factor: FloatRange::skew_factor(-1.0),
+                    },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" Hz")
+                .with_value_to_string(formatters::v2s_f32_rounded(2)),
+                depth: percent_param("Depth", 0.7),
+                // Capped at 0.7 to keep the resonance peak near 3x
+                feedback: FloatParam::new(
+                    "Feedback",
+                    0.3,
+                    FloatRange::Linear { min: 0.0, max: 0.7 },
+                )
+                .with_smoother(SmoothingStyle::Linear(20.0))
+                .with_unit(" %")
+                .with_value_to_string(formatters::v2s_f32_percentage(0))
+                .with_string_to_value(formatters::s2v_f32_percentage()),
+                mix: percent_param("Mix", 0.5),
+            },
+            crush: CrushParams {
+                on: BoolParam::new("Bitcrusher On", false),
+                bits: IntParam::new("Bits", 8, IntRange::Linear { min: 2, max: 16 })
+                    .with_unit(" bit"),
+                down: IntParam::new("Down", 1, IntRange::Linear { min: 1, max: 32 }).with_unit("x"),
+                mix: percent_param("Mix", 1.0),
+            },
+            widener: WidenerParams {
+                on: BoolParam::new("Widener On", false),
+                width: FloatParam::new("Width", 1.0, FloatRange::Linear { min: 0.0, max: 2.0 })
+                    .with_smoother(SmoothingStyle::Linear(20.0))
+                    .with_unit(" %")
+                    .with_value_to_string(formatters::v2s_f32_percentage(0))
+                    .with_string_to_value(formatters::s2v_f32_percentage()),
+            },
             output: gain_param("Output", -30.0, 12.0),
         }
     }
@@ -629,6 +756,10 @@ impl Default for MultiFxRack {
             doubler: fx::Doubler::new(44_100.0),
             slap: fx::Slap::new(44_100.0),
             gated: fx::GatedReverb::new(44_100.0),
+            chorus: extra::Chorus::new(44_100.0),
+            phaser: extra::Phaser::new(44_100.0),
+            crush: extra::Bitcrusher::new(44_100.0),
+            widener: extra::Widener::new(44_100.0),
             ramps: Ramps::new(44_100.0),
             shimmer_dirty: false,
         }
@@ -713,7 +844,7 @@ impl Group {
     }
 }
 
-pub const CHAIN: [(&str, Group); 16] = [
+pub const CHAIN: [(&str, Group); 20] = [
     ("AMP", Group::Tone),
     ("TUBE", Group::Sat),
     ("DUAL TRIODE", Group::Sat),
@@ -729,17 +860,21 @@ pub const CHAIN: [(&str, Group); 16] = [
     ("DELAY", Group::Time),
     ("GATED VERB", Group::Dyn),
     ("SHIMMER", Group::Time),
+    ("CHORUS", Group::Time),
+    ("PHASER", Group::Time),
+    ("BITCRUSH", Group::Sat),
+    ("WIDENER", Group::Tone),
     ("OUTPUT", Group::Out),
 ];
 
-const OUTPUT_INDEX: usize = 15;
+const OUTPUT_INDEX: usize = 19;
 
 const _: () = {
-    assert!(CHAIN.len() == 16);
+    assert!(CHAIN.len() == 20);
     assert!(matches!(CHAIN[OUTPUT_INDEX].1, Group::Out));
 };
 
-// Layout tokens (canvas 1260x640, lcd content 952x540)
+// Layout tokens (canvas 1260x760, lcd content 952x660)
 const CARD_W: f32 = 232.0;
 const CARD_H: f32 = 112.0;
 const CARD_GAP: f32 = 8.0;
@@ -763,7 +898,7 @@ const BADGE_W: f32 = 24.0;
 const BADGE_H: f32 = 14.0;
 const LED_SIZE: f32 = 4.0;
 const RAIL_SLOT_GAP: f32 = 4.0;
-const RAIL_SLOT_W: f32 = 55.75;
+const RAIL_SLOT_W: f32 = 43.8;
 
 /// Decorative GBA shell, triggers, D-pad, and buttons.
 fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
@@ -1545,7 +1680,59 @@ fn bypass_param(p: &RackParams, index: usize) -> Option<&BoolParam> {
         12 => Some(&p.delay.on),
         13 => Some(&p.gated.on),
         14 => Some(&p.shimmer.on),
+        15 => Some(&p.chorus.on),
+        16 => Some(&p.phaser.on),
+        17 => Some(&p.crush.on),
+        18 => Some(&p.widener.on),
         _ => None,
+    }
+}
+
+/// Bypass switches and level trims are kept: randomizing them would jump the volume.
+fn is_randomizable(id: &str) -> bool {
+    !id.ends_with("_on") && !matches!(id, "out" | "amp_level" | "comp_makeup" | "drive")
+}
+
+/// xorshift32 step returning r in [0, 1). The seed must be non-zero or it stays zero.
+fn xorshift(state: &mut u32) -> f32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    // 24 bits: exact in f32 and never rounds up to 1.0
+    (*state >> 8) as f32 / 16_777_216.0_f32
+}
+
+fn randomize(setter: &ParamSetter, params: &RackParams, seed: u32) {
+    let mut state = seed;
+    for (id, ptr, _) in params.param_map() {
+        if !is_randomizable(&id) {
+            continue;
+        }
+        let v = 0.1_f32 + 0.8_f32 * xorshift(&mut state);
+        match ptr {
+            // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
+            ParamPtr::FloatParam(ptr) => {
+                let param = unsafe { &*ptr };
+                setter.begin_set_parameter(param);
+                setter.set_parameter_normalized(param, v);
+                setter.end_set_parameter(param);
+            }
+            // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
+            ParamPtr::IntParam(ptr) => {
+                let param = unsafe { &*ptr };
+                setter.begin_set_parameter(param);
+                setter.set_parameter_normalized(param, v);
+                setter.end_set_parameter(param);
+            }
+            ParamPtr::BoolParam(_) => {}
+            // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
+            ParamPtr::EnumParam(ptr) => {
+                let param = unsafe { &*ptr };
+                setter.begin_set_parameter(param);
+                setter.set_parameter_normalized(param, v);
+                setter.end_set_parameter(param);
+            }
+        }
     }
 }
 
@@ -1649,7 +1836,7 @@ impl Plugin for MultiFxRack {
                             egui::StrokeKind::Inside,
                         );
 
-                        // 1260x640 canvas -> lcd 968x556 -> content 952x540
+                        // 1260x760 canvas -> lcd 968x676 -> content 952x660
                         let content = lcd_rect.shrink(8.0_f32);
                         let focus: usize = ui.memory(|m| {
                             m.data
@@ -1670,7 +1857,7 @@ impl Plugin for MultiFxRack {
                                 painter.text(
                                     egui::pos2(header.left(), header.center().y),
                                     egui::Align2::LEFT_CENTER,
-                                    "16-SLOT STEREO FX ENGINE",
+                                    "20-SLOT STEREO FX ENGINE",
                                     egui::FontId::monospace(11.0),
                                     TEXT_2,
                                 );
@@ -1689,13 +1876,47 @@ impl Plugin for MultiFxRack {
                                     GRP_OUT,
                                 );
 
+                                // Global RANDOM: knobs only, bypass states are kept
+                                let random_rect = egui::Rect::from_center_size(
+                                    egui::pos2(header.right() - 120.0_f32, header.center().y),
+                                    egui::vec2(60.0_f32, 14.0_f32),
+                                );
+                                let random = ui.interact(
+                                    random_rect,
+                                    ui.id().with("random"),
+                                    egui::Sense::click(),
+                                );
+                                if random.clicked() {
+                                    let seed = ui.ctx().input(|i| i.time).to_bits() as u32 | 1;
+                                    randomize(setter, &p, seed);
+                                }
+                                let (border, ink) = if random.hovered() {
+                                    (BORDER_HOVER, TEXT_1)
+                                } else {
+                                    (BORDER_OFF, TEXT_2)
+                                };
+                                painter.rect_filled(random_rect, 0_u8, CARD_OFF);
+                                painter.rect_stroke(
+                                    random_rect,
+                                    0_u8,
+                                    egui::Stroke::new(1.0_f32, border),
+                                    egui::StrokeKind::Inside,
+                                );
+                                painter.text(
+                                    random_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "RANDOM",
+                                    egui::FontId::monospace(10.0),
+                                    ink,
+                                );
+
                                 let grid = egui::pos2(
                                     content.left(),
                                     content.top() + HEADER_H + HEADER_GAP,
                                 );
                                 let row_step = CARD_H + CARD_GAP;
 
-                                for row in 0..4 {
+                                for row in 0..5 {
                                     for col in 0..4 {
                                         let i = row * 4 + col;
                                         let (title, group) = CHAIN[i];
@@ -1798,6 +2019,25 @@ impl Plugin for MultiFxRack {
                                                     a |= knob_at(ui, 2, &p.shimmer.mix, setter, group, on);
                                                 }
                                                 15 => {
+                                                    a |= knob_at(ui, 0, &p.chorus.rate, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.chorus.depth, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.chorus.mix, setter, group, on);
+                                                }
+                                                16 => {
+                                                    a |= knob_at(ui, 0, &p.phaser.rate, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.phaser.depth, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.phaser.feedback, setter, group, on);
+                                                    a |= knob_at(ui, 3, &p.phaser.mix, setter, group, on);
+                                                }
+                                                17 => {
+                                                    a |= knob_at(ui, 0, &p.crush.bits, setter, group, on);
+                                                    a |= knob_at(ui, 1, &p.crush.down, setter, group, on);
+                                                    a |= knob_at(ui, 2, &p.crush.mix, setter, group, on);
+                                                }
+                                                18 => {
+                                                    a |= knob_at(ui, 0, &p.widener.width, setter, group, on);
+                                                }
+                                                19 => {
                                                     a |= knob_at(ui, 0, &p.output, setter, group, on);
                                                 }
                                                 _ => {}
@@ -1809,7 +2049,7 @@ impl Plugin for MultiFxRack {
                                 }
 
                                 // Flow triangles: only in the 3 column gaps of each row
-                                for row in 0..4 {
+                                for row in 0..5 {
                                     for col in 0..3 {
                                         let cx = grid.x
                                             + (col + 1) as f32 * CARD_W
@@ -1830,13 +2070,13 @@ impl Plugin for MultiFxRack {
                                     }
                                 }
 
-                                // 16-slot chain rail
-                                let rail_top = grid.y + 4.0_f32 * row_step - CARD_GAP + RAIL_GAP;
+                                // 20-slot chain rail
+                                let rail_top = grid.y + 5.0_f32 * row_step - CARD_GAP + RAIL_GAP;
                                 let rail = egui::Rect::from_min_size(
                                     egui::pos2(content.left(), rail_top),
                                     egui::vec2(content.width(), RAIL_H),
                                 );
-                                for i in 0..16 {
+                                for i in 0..20 {
                                     let g = CHAIN[i].1;
                                     let slot = egui::Rect::from_min_size(
                                         egui::pos2(
@@ -1852,7 +2092,7 @@ impl Plugin for MultiFxRack {
                                         0_u8,
                                         if onp { g.color() } else { BORDER_OFF },
                                     );
-                                    if i == 4 || i == 8 || i == 12 {
+                                    if i > 0 && i % 4 == 0 {
                                         let x = slot.left() - RAIL_SLOT_GAP * 0.5_f32;
                                         painter.line_segment(
                                             [
@@ -1894,7 +2134,7 @@ impl Plugin for MultiFxRack {
                         // Wrap markers in the right shell margin
                         let grid_y = content.top() + HEADER_H + HEADER_GAP;
                         let row_step = CARD_H + CARD_GAP;
-                        for row in 1..4 {
+                        for row in 1..5 {
                             let y = grid_y + row as f32 * row_step - CARD_GAP * 0.5_f32;
                             ui.painter().text(
                                 egui::pos2(lcd_rect.right() + 14.0_f32, y),
@@ -1926,6 +2166,10 @@ impl Plugin for MultiFxRack {
         self.doubler = fx::Doubler::new(self.sample_rate);
         self.slap = fx::Slap::new(self.sample_rate);
         self.gated = fx::GatedReverb::new(self.sample_rate);
+        self.chorus = extra::Chorus::new(self.sample_rate);
+        self.phaser = extra::Phaser::new(self.sample_rate);
+        self.crush = extra::Bitcrusher::new(self.sample_rate);
+        self.widener = extra::Widener::new(self.sample_rate);
         self.tape.set_head_bump(self.sample_rate);
         self.ramps = Ramps::new(self.sample_rate);
         true
@@ -1950,6 +2194,10 @@ impl Plugin for MultiFxRack {
         self.doubler.reset();
         self.slap.reset();
         self.gated.reset();
+        self.chorus.reset();
+        self.phaser.reset();
+        self.crush.reset();
+        self.widener.reset();
     }
 
     fn process(
@@ -1982,6 +2230,8 @@ impl Plugin for MultiFxRack {
         let comp_attack = fx::time_coef(p.comp.attack.value(), sr);
         let comp_release = fx::time_coef(p.comp.release.value(), sr);
         let gate_hold = (p.gated.hold.value() / 1000.0 * sr) as usize;
+        let crush_bits = p.crush.bits.value() as f32;
+        let crush_down = p.crush.down.value() as f32;
 
         for mut frame in buffer.iter_samples() {
             let drive_gain = p.drive.amount.smoothed.next();
@@ -2023,6 +2273,15 @@ impl Plugin for MultiFxRack {
             let gate_size = p.gated.size.smoothed.next();
             let gate_threshold = db_to_gain(p.gated.threshold.smoothed.next());
             let gate_mix = p.gated.mix.smoothed.next();
+            let cho_rate = p.chorus.rate.smoothed.next();
+            let cho_depth = p.chorus.depth.smoothed.next();
+            let cho_mix = p.chorus.mix.smoothed.next();
+            let phs_rate = p.phaser.rate.smoothed.next();
+            let phs_depth = p.phaser.depth.smoothed.next();
+            let phs_fb = p.phaser.feedback.smoothed.next();
+            let phs_mix = p.phaser.mix.smoothed.next();
+            let crush_mix = p.crush.mix.smoothed.next();
+            let wid_width = p.widener.width.smoothed.next();
 
             let drive_on = self.ramps.drive.next(p.drive.on.value());
             let clip_on = self.ramps.clip.next(p.clipper.on.value());
@@ -2039,6 +2298,10 @@ impl Plugin for MultiFxRack {
             let doubler_on = self.ramps.doubler.next(p.doubler.on.value());
             let slap_on = self.ramps.slap.next(p.slap.on.value());
             let gated_on = self.ramps.gated.next(p.gated.on.value());
+            let chorus_on = self.ramps.chorus.next(p.chorus.on.value());
+            let phaser_on = self.ramps.phaser.next(p.phaser.on.value());
+            let crush_on = self.ramps.crush.next(p.crush.on.value());
+            let widen_on = self.ramps.widen.next(p.widener.on.value());
 
             let delay_samples = (delay_time / 1000.0 * sr).clamp(1.0, (delay_len - 2) as f32);
             let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
@@ -2167,6 +2430,23 @@ impl Plugin for MultiFxRack {
                 self.shimmer.reset();
                 self.shimmer_dirty = false;
             }
+            if chorus_on > 0.0 {
+                self.chorus
+                    .process(&mut x, cho_rate, cho_depth, cho_mix * chorus_on, sr);
+            }
+            if phaser_on > 0.0 {
+                self.phaser
+                    .process(&mut x, phs_rate, phs_depth, phs_fb, phs_mix * phaser_on, sr);
+            }
+            if crush_on > 0.0 {
+                self.crush
+                    .process(&mut x, crush_bits, crush_down, crush_mix * crush_on);
+            }
+            if widen_on > 0.0 {
+                // Width eases back to 1.0 (unchanged) while bypassing
+                self.widener
+                    .process(&mut x, 1.0 + (wid_width - 1.0) * widen_on);
+            }
 
             for (ch, sample) in frame.iter_mut().enumerate() {
                 *sample = x[ch] * out_gain;
@@ -2197,7 +2477,7 @@ fn blend(x: &mut fx::Frame, dry: fx::Frame, amount: f32) {
 impl ClapPlugin for MultiFxRack {
     const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
     const CLAP_DESCRIPTION: Option<&'static str> =
-        Some("16-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer");
+        Some("20-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, doubler, slap, delay, gated reverb, shimmer, chorus, phaser, bitcrusher, widener");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[
@@ -2298,5 +2578,41 @@ mod tests {
             }
         }
         let _ = ctx.end_pass();
+    }
+
+    #[test]
+    fn randomizable_skips_bypass_and_level_trims() {
+        for id in ["amp_on", "out", "amp_level", "comp_makeup", "drive"] {
+            assert!(!is_randomizable(id), "{id}");
+        }
+        // tube_drive shares the "drive" suffix but is not the excluded trim
+        for id in ["grn_pitch", "dly_time", "tube_drive"] {
+            assert!(is_randomizable(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn xorshift_stays_in_knob_range() {
+        let mut state = 1;
+        let values: Vec<f32> = (0..1000)
+            .map(|_| xorshift(&mut state) * 0.8 + 0.1)
+            .collect();
+        assert!(values.iter().all(|v| (0.1_f32..0.9_f32).contains(v)));
+        assert!(values.iter().any(|v| *v != values[0]));
+    }
+
+    #[test]
+    fn every_chain_slot_but_output_has_a_bypass() {
+        use std::collections::HashSet;
+        let params = RackParams::default();
+        for i in 0..CHAIN.len() {
+            assert_eq!(
+                bypass_param(&params, i).is_some(),
+                i != OUTPUT_INDEX,
+                "slot {i}"
+            );
+        }
+        let titles: HashSet<&str> = CHAIN.iter().map(|(t, _)| *t).collect();
+        assert_eq!(titles.len(), CHAIN.len());
     }
 }

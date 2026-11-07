@@ -1,7 +1,8 @@
 # Multi FX Rack
 
-nih-plug (Rust) 16-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
-Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Output.
+nih-plug (Rust) 20-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
+Granulizer → Beat Repeat → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Phaser →
+Bitcrusher → Widener → Output.
 CLAP / VST3 / standalone, GBA-style egui GUI.
 
 ## Build
@@ -16,6 +17,8 @@ cargo test
 ```bash
 cargo build --release && ./target/release/multi_fx_rack --backend dummy
 ```
+
+The header **RANDOM** button randomizes every knob except ON/BYP and the level trims (`out`, `amp_level`, `comp_makeup`, `drive`), keeping values within 10–90% of each knob's range.
 
 ## Validate
 
@@ -34,6 +37,10 @@ state handling, not this plugin.
 - Every module bypass crossfades over 10 ms; Beat Repeat loops crossfade over 4 ms (sin/cos).
 - Delay time is smoothed and read with linear interpolation (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.
+- Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
+- Phaser: 4 allpass stages per channel, feedback capped at 70%.
+- Bitcrusher: 2–16 bit, 1–32x sample-hold, intentionally aliasing.
+- Widener: mid/side width 0–200%.
 
 ## License
 

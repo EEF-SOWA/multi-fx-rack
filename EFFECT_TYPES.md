@@ -20,7 +20,7 @@
 | ✅ Drive / Overdrive | 부드러운 tanh 계열 클리핑, 따뜻한 배음 |
 | Distortion / Fuzz | 강한 클리핑, 거친 배음 |
 | ✅ Tape / Tube Saturation | 테이프·진공관 특성 모델링 (짝수 배음, 컴프감) |
-| Bitcrusher | 비트 깊이 감소, 디지털 노이즈 |
+| ✅ Bitcrusher | 비트 깊이 감소, 디지털 노이즈 |
 | Sample-rate Reducer (Decimator) | 샘플레이트 감소, 에일리어싱 |
 | Waveshaper | 임의 전달 곡선으로 파형 변형 |
 | ✅ Amp Sim | 프리앰프 클리핑 + 3밴드 톤스택 + 캐비닛 대역 제한 |
@@ -42,10 +42,10 @@
 ## 4. 모듈레이션 (시간에 따라 흔들기)
 | 이펙트 | 하는 일 |
 |---|---|
-| Chorus | 살짝 피치가 흔들리는 사본을 섞어서 두껍게 |
+| ✅ Chorus | 살짝 피치가 흔들리는 사본을 섞어서 두껍게 |
 | ✅ Doubler | 짧게 지연되고 살짝 흔들리는 사본 2개를 좌우로 (더블 트래킹 흉내) |
 | Flanger | 아주 짧은 딜레이를 흔들어서 제트기 소리 |
-| Phaser | 올패스 필터 위상 이동, 쉭쉭 소리 |
+| ✅ Phaser | 올패스 필터 위상 이동, 쉭쉭 소리 |
 | Tremolo | 음량을 LFO로 흔들기 |
 | Vibrato | 피치를 LFO로 흔들기 |
 | Auto-pan | 좌우 위치를 LFO로 흔들기 |
@@ -59,9 +59,9 @@
 | ✅ Delay / Echo | 반복 메아리 (Feedback, Mix) |
 | Ping-pong Delay | 좌우로 번갈아 튀는 딜레이 |
 | Tape Delay | 피치 흔들림과 고역 감쇠가 있는 빈티지 딜레이 |
-| Reverb (Hall, Room, Plate, Spring) |
+| Reverb (Hall, Room, Plate, Spring) | 공간 잔향 |
 | ✅ Gated Reverb | 게이트로 잔향을 뚝 끊는 80년대 드럼 사운드 |
-| ✅ Slap Delay | 40~200ms 짧은 한 번 메아리 (로커빌리 보컬) | 공간 잔향 |
+| ✅ Slap Delay | 40~200ms 짧은 한 번 메아리 (로커빌리 보컬) |
 | Convolution Reverb | 실제 공간 임펄스 응답으로 잔향 |
 | ✅ Shimmer | 리버브 피드백에 옥타브 업 피치시프트, 천상의 패드 |
 | Reverse Reverb | 잔향이 거꾸로 차오름 |
@@ -90,7 +90,7 @@
 ## 8. 스테레오 / 공간 이미징
 | 이펙트 | 하는 일 |
 |---|---|
-| Stereo Widener | 좌우 폭 확대 |
+| ✅ Stereo Widener | 좌우 폭 확대 |
 | Mid/Side 처리 | 가운데와 사이드를 따로 처리 |
 | Haas Effect | 한쪽에 수 ms 딜레이를 줘서 넓게 |
 | Panner | 좌우 위치 |
@@ -102,8 +102,5 @@ Gain, Phase invert, Mono maker, DC offset 제거, Dither, Metering (LUFS, Peak, 
 ---
 
 ### 다음 추가 후보 (이 랙 구조에 붙이기 쉬운 것)
-1. **Compressor**: 랙에 다이내믹스 처리가 없어서 제일 실용적
-2. **Chorus / Flanger**: 딜레이 버퍼를 그대로 재사용 가능
-3. **Bitcrusher**: 코드 몇 줄
-4. **Tape Stop / Reverser**: Beat Repeat의 히스토리 버퍼 재사용
-5. **Stereo Widener (M/S)**: 프레임 단위 구조라 간단
+1. **Flanger**: 딜레이 버퍼를 그대로 재사용 가능
+2. **Tape Stop / Reverser**: Beat Repeat의 히스토리 버퍼 재사용
