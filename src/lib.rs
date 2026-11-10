@@ -917,37 +917,37 @@ const BEZEL_BG: Color32 = Color32::from_rgb(0x22, 0x21, 0x2D);
 const BEZEL_BORDER: Color32 = Color32::from_rgb(0x13, 0x12, 0x1A);
 const PANEL_FILL: Color32 = Color32::from_rgb(0x0C, 0x09, 0x17);
 
-// LCD surfaces
-const LCD_BG: Color32 = Color32::from_rgb(0x0B, 0x1C, 0x17);
-const CARD_ON: Color32 = Color32::from_rgb(0x16, 0x35, 0x2A);
-const CARD_OFF: Color32 = Color32::from_rgb(0x0C, 0x17, 0x12);
-const LCD_WELL: Color32 = Color32::from_rgb(0x09, 0x18, 0x13);
-const LCD_BORDER: Color32 = Color32::from_rgb(0x24, 0x4D, 0x3F);
-const BORDER_OFF: Color32 = Color32::from_rgb(0x1B, 0x33, 0x2A);
-const BORDER_HOVER: Color32 = Color32::from_rgb(0x2F, 0x63, 0x52);
-const TRACK: Color32 = Color32::from_rgb(0x1B, 0x3A, 0x30);
-const KNOB_BODY: Color32 = Color32::from_rgb(0x1E, 0x3E, 0x33);
-const KNOB_BORDER: Color32 = Color32::from_rgb(0x2F, 0x63, 0x52);
-const FLOW: Color32 = Color32::from_rgb(0x4A, 0x7A, 0x66);
+// LCD surfaces: ink-navy windows with cream text, like a GBA RPG menu, instead of black with neon
+const LCD_BG: Color32 = Color32::from_rgb(0x12, 0x17, 0x22);
+const CARD_ON: Color32 = Color32::from_rgb(0x1E, 0x27, 0x40);
+const CARD_OFF: Color32 = Color32::from_rgb(0x0E, 0x12, 0x1B);
+const LCD_WELL: Color32 = Color32::from_rgb(0x0A, 0x0E, 0x16);
+const LCD_BORDER: Color32 = Color32::from_rgb(0x2E, 0x38, 0x57);
+const BORDER_OFF: Color32 = Color32::from_rgb(0x1E, 0x25, 0x38);
+const BORDER_HOVER: Color32 = Color32::from_rgb(0x46, 0x53, 0x7D);
+const TRACK: Color32 = Color32::from_rgb(0x27, 0x30, 0x50);
+const KNOB_BODY: Color32 = Color32::from_rgb(0x2A, 0x35, 0x58);
+const KNOB_BORDER: Color32 = Color32::from_rgb(0x46, 0x53, 0x7D);
+const FLOW: Color32 = Color32::from_rgb(0x3A, 0x45, 0x6B);
 
-// Text — 3 steps, all AA on CARD_ON/CARD_OFF and the lit card tints
-const TEXT_1: Color32 = Color32::from_rgb(0xDF, 0xF5, 0xE9);
-const TEXT_2: Color32 = Color32::from_rgb(0xA8, 0xCD, 0xBB);
-const TEXT_3: Color32 = Color32::from_rgb(0x74, 0xA8, 0x94);
+// Text — 3 steps of warm cream, all AA on CARD_ON/CARD_OFF and the lit card tints
+const TEXT_1: Color32 = Color32::from_rgb(0xF0, 0xEA, 0xD0);
+const TEXT_2: Color32 = Color32::from_rgb(0xBD, 0xB9, 0xA2);
+const TEXT_3: Color32 = Color32::from_rgb(0x9A, 0x9A, 0x8C);
 const FOCUS: Color32 = TEXT_1;
-const ON_INK: Color32 = Color32::from_rgb(0x0B, 0x1C, 0x17);
+const ON_INK: Color32 = Color32::from_rgb(0x10, 0x14, 0x1F);
 
-// Semantic accents — 5 groups
-const GRP_TONE: Color32 = Color32::from_rgb(0x3D, 0xD6, 0xFF);
-const GRP_TONE_DIM: Color32 = Color32::from_rgb(0x24, 0x80, 0x99);
-const GRP_SAT: Color32 = Color32::from_rgb(0xFF, 0xB3, 0x47);
-const GRP_SAT_DIM: Color32 = Color32::from_rgb(0x99, 0x6B, 0x2B);
-const GRP_DYN: Color32 = Color32::from_rgb(0xB8, 0xF0, 0x5A);
-const GRP_DYN_DIM: Color32 = Color32::from_rgb(0x6E, 0x90, 0x36);
-const GRP_TIME: Color32 = Color32::from_rgb(0xB0, 0x7C, 0xFF);
-const GRP_TIME_DIM: Color32 = Color32::from_rgb(0x6A, 0x4A, 0x99);
-const GRP_OUT: Color32 = Color32::from_rgb(0x3D, 0xF0, 0x5A);
-const GRP_OUT_DIM: Color32 = Color32::from_rgb(0x24, 0x90, 0x36);
+// Semantic accents — 5 groups, muted to the washed-out saturation of a GBA screen
+const GRP_TONE: Color32 = Color32::from_rgb(0x6F, 0xA6, 0xD6);
+const GRP_TONE_DIM: Color32 = Color32::from_rgb(0x3F, 0x64, 0x85);
+const GRP_SAT: Color32 = Color32::from_rgb(0xD9, 0x95, 0x4F);
+const GRP_SAT_DIM: Color32 = Color32::from_rgb(0x8A, 0x5A, 0x2E);
+const GRP_DYN: Color32 = Color32::from_rgb(0xA6, 0xBC, 0x5A);
+const GRP_DYN_DIM: Color32 = Color32::from_rgb(0x66, 0x75, 0x38);
+const GRP_TIME: Color32 = Color32::from_rgb(0xA5, 0x8F, 0xD6);
+const GRP_TIME_DIM: Color32 = Color32::from_rgb(0x66, 0x56, 0x8A);
+const GRP_OUT: Color32 = Color32::from_rgb(0x6F, 0xCF, 0xA0);
+const GRP_OUT_DIM: Color32 = Color32::from_rgb(0x3F, 0x80, 0x62);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Group {
@@ -1043,11 +1043,29 @@ const PIP_SIZE: f32 = 3.0;
 const BADGE_W: f32 = 24.0;
 const BADGE_H: f32 = 14.0;
 const LAMP_RADIUS: f32 = 5.0;
+/// Set by `card` before it draws its knobs: whether their labels and values are shown.
+const REVEAL_ID: &str = "fxrack_reveal";
 const RAIL_SLOT_GAP: f32 = 4.0;
 const RAIL_SLOT_W: f32 = 48.0;
 
-/// Decorative GBA shell, triggers, D-pad, and buttons.
-fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
+/// Centers of the shell's B and A buttons, shared by drawing and click handling.
+fn shell_buttons(bounds: egui::Rect) -> (egui::Pos2, egui::Pos2) {
+    let shell_rect = bounds.shrink2(egui::vec2(8.0_f32, 8.0_f32));
+    (
+        egui::pos2(
+            shell_rect.right() - 86.0_f32,
+            shell_rect.center().y + 10.0_f32,
+        ),
+        egui::pos2(
+            shell_rect.right() - 48.0_f32,
+            shell_rect.center().y - 22.0_f32,
+        ),
+    )
+}
+
+/// GBA shell: triggers, D-pad and buttons. Only A and B do anything.
+/// `pressed` is `[b, a]`: a pressed button sits lower and a little smaller.
+fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2]) {
     let shell_rect = bounds.shrink2(egui::vec2(8.0_f32, 8.0_f32));
 
     // L / R Shoulder Triggers
@@ -1147,21 +1165,26 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         arrow_color,
     );
 
-    // Decorative A/B buttons (Right side, slanted)
-    let b_center = egui::pos2(
-        shell_rect.right() - 86.0_f32,
-        shell_rect.center().y + 10.0_f32,
-    );
-    let a_center = egui::pos2(
-        shell_rect.right() - 48.0_f32,
-        shell_rect.center().y - 22.0_f32,
-    );
+    // A/B buttons (right side, slanted): A rolls RANDOM, B undoes
+    let (b_center, a_center) = shell_buttons(bounds);
+    let press = |down: bool| {
+        if down {
+            (egui::vec2(0.0_f32, 2.0_f32), 10.5_f32)
+        } else {
+            (egui::Vec2::ZERO, 12.0_f32)
+        }
+    };
+    let ((b_off, b_r), (a_off, a_r)) = (press(pressed[0]), press(pressed[1]));
 
     painter.circle_filled(b_center, 15.0_f32, SHELL_DARK);
     painter.circle_filled(a_center, 15.0_f32, SHELL_DARK);
 
-    painter.circle_filled(b_center, 12.0_f32, BTN_FACE_B);
-    painter.circle_stroke(b_center, 12.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
+    painter.circle_filled(b_center + b_off, b_r, BTN_FACE_B);
+    painter.circle_stroke(
+        b_center + b_off,
+        b_r,
+        egui::Stroke::new(2.0_f32, BTN_STROKE),
+    );
     painter.text(
         b_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
@@ -1170,8 +1193,12 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect) {
         TEXT_2,
     );
 
-    painter.circle_filled(a_center, 12.0_f32, BTN_FACE_A);
-    painter.circle_stroke(a_center, 12.0_f32, egui::Stroke::new(2.0_f32, BTN_STROKE));
+    painter.circle_filled(a_center + a_off, a_r, BTN_FACE_A);
+    painter.circle_stroke(
+        a_center + a_off,
+        a_r,
+        egui::Stroke::new(2.0_f32, BTN_STROKE),
+    );
     painter.text(
         a_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
@@ -1352,7 +1379,9 @@ fn card(
     let painter = card_ui.painter().with_clip_rect(rect);
     // An enabled card lights up in its group color; a bypassed one stays dark
     let (fill, border) = if enabled {
-        let glow = if hovered || focused { 0.3 } else { 0.2 };
+        // OUTPUT is always on, so it stays quiet and leaves the glow to RANDOM and the lit modules
+        let base = if index == OUTPUT_INDEX { 0.08 } else { 0.2 };
+        let glow = if hovered || focused { base + 0.1 } else { base };
         (CARD_ON.lerp_to_gamma(group.color(), glow), group.color())
     } else if hovered || focused {
         (CARD_OFF, BORDER_HOVER)
@@ -1374,6 +1403,10 @@ fn card(
             .id_salt("knobs"),
     );
     knobs_ui.set_clip_rect(knob_row.intersect(card_ui.clip_rect()));
+    // Labels and values stay hidden on a bypassed card until the pointer is over it, so the
+    // default all-off rack reads as a clean field of knobs instead of 170 lines of small text
+    let reveal = enabled || card_ui.rect_contains_pointer(rect) || focused;
+    knobs_ui.memory_mut(|m| m.data.insert_temp(egui::Id::new(REVEAL_ID), reveal));
     let active = add_knobs(&mut knobs_ui, enabled);
 
     // Group strip (3px while a knob is being dragged)
@@ -1442,9 +1475,7 @@ fn card(
     if on.is_some() {
         let c = toggle_rect.center();
         if enabled {
-            painter.circle_filled(c, LAMP_RADIUS + 2.0_f32, group.color().gamma_multiply(0.3));
             painter.circle_filled(c, LAMP_RADIUS, group.color());
-            painter.circle_filled(c - egui::vec2(1.5_f32, 1.5_f32), 1.5_f32, TEXT_1);
         } else {
             painter.circle_filled(c, LAMP_RADIUS, LCD_WELL);
             painter.circle_stroke(c, LAMP_RADIUS, egui::Stroke::new(1.0_f32, BORDER_OFF));
@@ -1698,27 +1729,34 @@ fn knob<P: Param>(
     );
     painter.circle_filled(center, 2.0_f32, TEXT_1);
 
-    let label = label_display(param.name());
-    let label_sp = label_spacing(&painter, label);
-    draw_text(
-        &painter,
-        egui::pos2(cell.center().x, rect.bottom() + 7.0_f32),
-        label,
-        10.0_f32,
-        TEXT_2,
-        label_sp,
-    );
-
     let raw = param.to_string();
-    let (shown, spacing) = value_display(&raw);
-    draw_text(
-        &painter,
-        egui::pos2(cell.center().x, rect.bottom() + 20.0_f32),
-        &shown,
-        10.0_f32,
-        if enabled { TEXT_1 } else { TEXT_2 },
-        spacing,
-    );
+    // A bypassed card only shows its knobs until the pointer is over it; see `card`
+    let reveal = ui
+        .memory(|m| m.data.get_temp::<bool>(egui::Id::new(REVEAL_ID)))
+        .unwrap_or(true);
+    // Dragging a knob takes the pointer off its card, and the value must stay readable meanwhile
+    if reveal || response.dragged() {
+        let label = label_display(param.name());
+        let label_sp = label_spacing(&painter, label);
+        draw_text(
+            &painter,
+            egui::pos2(cell.center().x, rect.bottom() + 7.0_f32),
+            label,
+            10.0_f32,
+            // TEXT_2 drops to about 4:1 on a lit card's tint
+            if enabled { TEXT_1 } else { TEXT_2 },
+            label_sp,
+        );
+        let (shown, spacing) = value_display(&raw);
+        draw_text(
+            &painter,
+            egui::pos2(cell.center().x, rect.bottom() + 20.0_f32),
+            &shown,
+            10.0_f32,
+            if enabled { TEXT_1 } else { TEXT_2 },
+            spacing,
+        );
+    }
 
     response.on_hover_text(raw);
     active
@@ -1841,6 +1879,16 @@ fn is_randomizable(id: &str) -> bool {
         && !id.starts_with("eq_")
 }
 
+/// Whether RANDOM may change this parameter, and so whether undo may put it back. Engaging Tape
+/// Stop at random would silence the output, so that switch is never touched.
+fn roll_can_change(id: &str, is_switch: bool) -> bool {
+    if is_switch {
+        id != "tstop_on"
+    } else {
+        is_randomizable(id)
+    }
+}
+
 /// xorshift32 step returning r in [0, 1). The seed must be non-zero or it stays zero.
 fn xorshift(state: &mut u32) -> f32 {
     *state ^= *state << 13;
@@ -1864,6 +1912,88 @@ fn nudge<P: Param>(setter: &ParamSetter, param: &P, r: f32, amount: f32, range: 
     setter.end_set_parameter(param);
 }
 
+/// How many RANDOM rolls B can step back through.
+const UNDO_DEPTH: usize = 16;
+const UNDO_ID: &str = "fxrack_undo";
+const FLASH_ID: &str = "fxrack_flash";
+
+/// Every parameter's normalized value, in `param_map` order, switches included.
+fn snapshot(params: &RackParams) -> Vec<f32> {
+    params
+        .param_map()
+        .iter()
+        // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
+        .map(|(_, ptr, _)| unsafe { ptr.unmodulated_normalized_value() })
+        .collect()
+}
+
+/// Puts back every parameter a roll can change. The rest (output level, group macros, EQ, the
+/// RANDOM knobs) keep whatever the user set since, so an undo never jumps the volume.
+fn restore(setter: &ParamSetter, params: &RackParams, snap: &[f32]) {
+    fn set<P: Param>(setter: &ParamSetter, param: &P, v: f32) {
+        if (param.unmodulated_normalized_value() - v).abs() > 1e-6 {
+            setter.begin_set_parameter(param);
+            setter.set_parameter_normalized(param, v);
+            setter.end_set_parameter(param);
+        }
+    }
+    for ((id, ptr, _), &v) in params.param_map().into_iter().zip(snap) {
+        if !roll_can_change(&id, matches!(ptr, ParamPtr::BoolParam(_))) {
+            continue;
+        }
+        // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
+        match ptr {
+            ParamPtr::FloatParam(ptr) => set(setter, unsafe { &*ptr }, v),
+            ParamPtr::IntParam(ptr) => set(setter, unsafe { &*ptr }, v),
+            ParamPtr::BoolParam(ptr) => set(setter, unsafe { &*ptr }, v),
+            ParamPtr::EnumParam(ptr) => set(setter, unsafe { &*ptr }, v),
+        }
+    }
+}
+
+fn push_history(history: &mut Vec<Vec<f32>>, snap: Vec<f32>) {
+    if history.len() == UNDO_DEPTH {
+        history.remove(0);
+    }
+    history.push(snap);
+}
+
+fn undo_depth(ui: &egui::Ui) -> usize {
+    ui.memory(|m| m.data.get_temp::<Vec<Vec<f32>>>(egui::Id::new(UNDO_ID)))
+        .map_or(0, |h| h.len())
+}
+
+/// Starts the short screen flash that answers a roll or an undo.
+fn flash(ui: &egui::Ui) {
+    let now = ui.input(|i| i.time);
+    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new(FLASH_ID), now));
+}
+
+/// RANDOM: remembers the current settings first so B can bring them back.
+fn roll(ui: &egui::Ui, setter: &ParamSetter, params: &RackParams) {
+    let snap = snapshot(params);
+    ui.memory_mut(|m| {
+        let history = m
+            .data
+            .get_temp_mut_or_default::<Vec<Vec<f32>>>(egui::Id::new(UNDO_ID));
+        push_history(history, snap);
+    });
+    randomize(setter, params, ui.input(|i| i.time).to_bits() as u32 | 1);
+    flash(ui);
+}
+
+fn undo(ui: &egui::Ui, setter: &ParamSetter, params: &RackParams) {
+    let snap = ui.memory_mut(|m| {
+        m.data
+            .get_temp_mut_or_default::<Vec<Vec<f32>>>(egui::Id::new(UNDO_ID))
+            .pop()
+    });
+    if let Some(snap) = snap {
+        restore(setter, params, &snap);
+        flash(ui);
+    }
+}
+
 fn randomize(setter: &ParamSetter, params: &RackParams, seed: u32) {
     let amount = params.random_amount.value();
     let range = params.random_range.value();
@@ -1875,15 +2005,15 @@ fn randomize(setter: &ParamSetter, params: &RackParams, seed: u32) {
         let (pick, r) = (xorshift(&mut state), xorshift(&mut state));
         // SAFETY: ptrs come from params.param_map() and the Arc<RackParams> outlives this call
         match ptr {
-            // Engaging Tape Stop at random would silence the output, so it is never flipped
-            ParamPtr::BoolParam(ptr) if pick < mods && id != "tstop_on" => {
+            _ if !roll_can_change(&id, matches!(ptr, ParamPtr::BoolParam(_))) => {}
+            ParamPtr::BoolParam(ptr) if pick < mods => {
                 let param = unsafe { &*ptr };
                 setter.begin_set_parameter(param);
                 setter.set_parameter(param, !param.value());
                 setter.end_set_parameter(param);
             }
             ParamPtr::BoolParam(_) => {}
-            _ if !is_randomizable(&id) || pick >= chance => {}
+            _ if pick >= chance => {}
             ParamPtr::FloatParam(ptr) => nudge(setter, unsafe { &*ptr }, r, amount, range),
             ParamPtr::IntParam(ptr) => nudge(setter, unsafe { &*ptr }, r, amount, range),
             ParamPtr::EnumParam(ptr) => nudge(setter, unsafe { &*ptr }, r, amount, range),
@@ -1970,7 +2100,35 @@ impl Plugin for MultiFxRack {
                     )
                     .show(egui_ctx, |ui| {
                         let full_rect = ui.max_rect();
-                        draw_gba_shell(ui.painter(), full_rect);
+                        // The shell's A and B buttons: A rolls RANDOM, B undoes the last roll
+                        let (b_center, a_center) = shell_buttons(full_rect);
+                        let hit = |center: egui::Pos2, id: &str| {
+                            ui.interact(
+                                egui::Rect::from_center_size(
+                                    center,
+                                    egui::vec2(32.0_f32, 32.0_f32),
+                                ),
+                                ui.id().with(id),
+                                egui::Sense::click(),
+                            )
+                        };
+                        let (b_btn, a_btn) = (hit(b_center, "btn_b"), hit(a_center, "btn_a"));
+                        let a_btn = a_btn.on_hover_text("A: RANDOM");
+                        let b_btn = b_btn.on_hover_text("B: undo the last RANDOM");
+                        if a_btn.clicked() {
+                            roll(ui, setter, &p);
+                        }
+                        if b_btn.clicked() {
+                            undo(ui, setter, &p);
+                        }
+                        draw_gba_shell(
+                            ui.painter(),
+                            full_rect,
+                            [
+                                b_btn.is_pointer_button_down_on(),
+                                a_btn.is_pointer_button_down_on(),
+                            ],
+                        );
 
                         let bezel_rect = egui::Rect::from_min_max(
                             full_rect.min + egui::vec2(136.0_f32, 16.0_f32),
@@ -2011,7 +2169,7 @@ impl Plugin for MultiFxRack {
                             |ui| {
                                 let painter = ui.painter().clone();
 
-                                // LCD header: title / legend / battery
+                                // LCD header: title / undo count
                                 let header = egui::Rect::from_min_size(
                                     content.min,
                                     egui::vec2(content.width(), HEADER_H),
@@ -2024,18 +2182,12 @@ impl Plugin for MultiFxRack {
                                     TEXT_2,
                                 );
                                 painter.text(
-                                    egui::pos2(header.left() + 236.0_f32, header.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    "COLOR=GROUP · NUM=ORDER · LEVEL=STATE · >=FLOW",
-                                    egui::FontId::monospace(10.0),
-                                    TEXT_3,
-                                );
-                                painter.text(
                                     egui::pos2(header.right(), header.center().y),
                                     egui::Align2::RIGHT_CENTER,
-                                    "BATTERY [||||]",
+                                    // B steps back through the last rolls; this counts how many remain
+                                    format!("UNDO {:02}", undo_depth(ui)),
                                     egui::FontId::monospace(10.0),
-                                    GRP_OUT,
+                                    if undo_depth(ui) > 0 { GRP_OUT } else { TEXT_3 },
                                 );
 
                                 let grid = egui::pos2(
@@ -2328,8 +2480,7 @@ impl Plugin for MultiFxRack {
                                     },
                                 );
                                 if rolled {
-                                    let seed = ui.ctx().input(|i| i.time).to_bits() as u32 | 1;
-                                    randomize(setter, &p, seed);
+                                    roll(ui, setter, &p);
                                 }
                                 painter.text(
                                     egui::pos2(
@@ -2452,6 +2603,19 @@ impl Plugin for MultiFxRack {
                                 }
                             },
                         );
+
+                        // Quick brightening of the screen after a roll or an undo, drawn over the cards
+                        let flash_age = ui
+                            .memory(|m| m.data.get_temp::<f64>(egui::Id::new(FLASH_ID)))
+                            .map(|at| ui.input(|i| i.time) - at);
+                        if let Some(age) = flash_age.filter(|age| *age < 0.25) {
+                            ui.ctx().request_repaint();
+                            ui.painter().rect_filled(
+                                lcd_rect,
+                                4_u8,
+                                Color32::from_white_alpha((40.0 * (1.0 - age / 0.25)) as u8),
+                            );
+                        }
 
                         // Wrap markers in the right shell margin
                         let grid_y = content.top() + HEADER_H + HEADER_GAP;
@@ -2990,6 +3154,33 @@ mod tests {
         assert!((random_target(0.3, 1.0, 0.25, 0.8) - 0.45).abs() < 1e-6);
         // Range 0 always aims at the middle of the knob
         assert!((random_target(0.3, 0.97, 1.0, 0.0) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn undo_and_random_leave_level_eq_and_tape_stop_alone() {
+        for id in ["out", "grp_time", "eq_low", "rnd_amt", "amp_level"] {
+            assert!(!roll_can_change(id, false), "{id}");
+        }
+        assert!(!roll_can_change("tstop_on", true));
+        assert!(roll_can_change("amp_on", true));
+        assert!(roll_can_change("dly_time", false));
+    }
+
+    #[test]
+    fn undo_history_keeps_the_newest_sixteen_and_a_snapshot_covers_every_param() {
+        let mut history = vec![];
+        for i in 0..(UNDO_DEPTH + 3) {
+            push_history(&mut history, vec![i as f32]);
+        }
+        assert_eq!(history.len(), UNDO_DEPTH);
+        // The oldest three fell off; the last pushed is on top
+        assert_eq!(history[0], vec![3.0]);
+        assert_eq!(history.last(), Some(&vec![(UNDO_DEPTH + 2) as f32]));
+
+        let params = RackParams::default();
+        let snap = snapshot(&params);
+        assert_eq!(snap.len(), params.param_map().len());
+        assert!(snap.iter().all(|v| (0.0..=1.0).contains(v)));
     }
 
     #[test]
