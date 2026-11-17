@@ -31,9 +31,8 @@ cargo install --locked --git https://github.com/free-audio/clap-validator.git   
 clap-validator validate --only-failed "target/bundled/Multi FX Rack.clap"
 ```
 
-Expected: 30 passed, 4 failed. The 4 failures (`state-invalid-random`, `state-reproducibility-*`)
-also fail on nih-plug's own `gain` example at the pinned rev, so they come from the framework's
-state handling, not this plugin.
+Expected: 34 passed, 0 failed. The build pins a fork of nih-plug at `de421011` plus the unmerged
+CLAP state fixes from robbert-vdh/nih-plug#286; see `Cargo.toml`.
 
 ## DSP notes
 

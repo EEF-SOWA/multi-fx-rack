@@ -12,9 +12,9 @@ license = "ISC"
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-# Pinned to the rev already built in ~/dev/nih-plug
-nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", features = ["assert_process_allocs", "standalone"] }
-nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
+# de421011 plus the unmerged CLAP state hardening from robbert-vdh/nih-plug#286
+nih_plug = { git = "https://github.com/eefsowa-source/nih-plug.git", rev = "533026f5a12dd67b8d860a24f87cb4db506a468d", features = ["assert_process_allocs", "standalone"] }
+nih_plug_egui = { git = "https://github.com/eefsowa-source/nih-plug.git", rev = "533026f5a12dd67b8d860a24f87cb4db506a468d" }
 
 [profile.release]
 lto = "thin"
