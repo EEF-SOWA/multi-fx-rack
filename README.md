@@ -44,6 +44,9 @@ state handling, not this plugin.
 - Host samples are checked once on input: a NaN or Inf becomes silence instead of sticking in every filter and delay line.
 - Pitch-up grains (above +5 st) and the shimmer's octave-up shifter read through a quarter-band lowpass (the oversampler's halfband run at full rate, -103 dB from 0.273 fs). Reading at double speed would otherwise fold everything above a quarter of the sample rate back into the audio band.
 - Parameter smoothers only advance for modules that are on or fading out; stepping all of them every sample cost about 0.6% of a core with everything bypassed.
+- Shimmer's pitch-shifted feedback is scaled by `1 - comb feedback`, so the loop gain stays under one at every Decay and the tail always dies away. Unscaled, the loop grew until its tanh caught it and droned forever.
+- The compressor's detector holds each peak for 12 ms, so the gain no longer rides bass waveforms (THD at 50 Hz with the default times went from 0.75% to unmeasurable). It also reacts to peaks rather than the instantaneous level, so noisy material is compressed a few dB harder than before at the same threshold.
+- Chorus and Granulizer mix wet and dry with equal-power gains, and grains are normalized for their Hann window; Amp output is divided by sqrt(gain) like the other drive stages. Switching these on at their defaults now changes the level by under 2 dB at -18 dBFS.
 - Delay lines use 4-point Hermite interpolation. Delay time is smoothed (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.
 - Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
@@ -58,3 +61,5 @@ state handling, not this plugin.
 
 ISC for this code. nih-plug's VST3 bindings are GPLv3, so distributed VST3 builds must comply
 with GPLv3. `.claude/skills/plugindev` is MIT, from https://github.com/Hornfisk/plugindev-plugin.
+The screen font, `assets/Silkscreen-Regular.ttf`, is under the SIL Open Font License 1.1
+(`assets/Silkscreen-OFL.txt`), from https://github.com/google/fonts/tree/main/ofl/silkscreen.

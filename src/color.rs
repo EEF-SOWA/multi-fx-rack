@@ -29,14 +29,33 @@ fn gain_reduction_db(level_db: f32, threshold: f32, ratio: f32) -> f32 {
     }
 }
 
-#[derive(Default)]
+/// How long the detector holds each peak. A bare peak detector falls to zero at every zero
+/// crossing, so the gain rides the waveform and distorts bass (0.75% THD at 50 Hz with the default
+/// times). Holding for 12 ms bridges half a cycle down to about 42 Hz; it also delays the start of
+/// the release by that long.
+const DETECTOR_HOLD_MS: f32 = 12.0;
+
 pub struct Compressor {
     gr_db: f32,
+    env: f32,
+    hold: usize,
+    hold_left: usize,
 }
 
 impl Compressor {
+    pub fn new(sr: f32) -> Self {
+        Self {
+            gr_db: 0.0,
+            env: 0.0,
+            hold: (DETECTOR_HOLD_MS * 0.001 * sr) as usize,
+            hold_left: 0,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.gr_db = 0.0;
+        self.env = 0.0;
+        self.hold_left = 0;
     }
 
     /// `attack`/`release` are coefficients from `time_coef`. Returns the applied reduction in dB.
@@ -50,7 +69,15 @@ impl Compressor {
         makeup_db: f32,
     ) -> f32 {
         let peak = frame[0].abs().max(frame[1].abs());
-        let target = gain_reduction_db(20.0 * (peak + 1e-9).log10(), threshold, ratio);
+        if peak >= self.env {
+            self.env = peak;
+            self.hold_left = self.hold;
+        } else if self.hold_left > 0 {
+            self.hold_left -= 1;
+        } else {
+            self.env = peak;
+        }
+        let target = gain_reduction_db(20.0 * (self.env + 1e-9).log10(), threshold, ratio);
         // Smoothing in the dB domain keeps attack/release musical regardless of level
         let coef = if target < self.gr_db { attack } else { release };
         self.gr_db = target + (self.gr_db - target) * coef;
@@ -206,7 +233,9 @@ impl Amp {
             let x = self.input_hp[ch].tick(frame[ch]);
             let x = self.dc[ch].tick(triode(&mut self.aa[ch], x, gain, 0.2));
             let x = self.treble[ch].tick(self.mid[ch].tick(self.bass[ch].tick(x)));
-            frame[ch] = self.cab_hp[ch].tick(self.cab_lp[ch].tick(x)) * level;
+            // Divided by sqrt(gain) like the other stages, so Gain adds grit more than level:
+            // without it, switching the amp on at its defaults was 7 dB louder
+            frame[ch] = self.cab_hp[ch].tick(self.cab_lp[ch].tick(x)) * level / gain.sqrt();
         }
     }
 }
@@ -230,7 +259,7 @@ impl Tape {
         let mut bump = Biquad::default();
         bump.set(BiquadKind::Peak(2.5), 90.0, 0.8, sr);
         Self {
-            comp: Compressor::default(),
+            comp: Compressor::new(sr),
             attack: time_coef(15.0, sr),
             release: time_coef(250.0, sr),
             head_bump: [bump; 2],
@@ -388,7 +417,7 @@ impl ColorChain {
             tube: Tube::new(sub_sr),
             triode: DualTriode::new(sub_sr),
             drive_aa: [Adaa::default(); 2],
-            comp: Compressor::default(),
+            comp: Compressor::new(sub_sr),
             tape: Tape::new(sub_sr),
             clip_aa: [Adaa::default(); 2],
             tone_wait: 0,
@@ -560,7 +589,7 @@ mod tests {
 
     #[test]
     fn compressor_settles_to_static_curve() {
-        let mut c = Compressor::default();
+        let mut c = Compressor::new(SR);
         let mut gr = 0.0;
         for _ in 0..48_000 {
             let mut f = [1.0, 1.0];
@@ -574,6 +603,24 @@ mod tests {
             );
         }
         assert!((gr + 15.0).abs() < 0.05, "gr = {gr}");
+    }
+
+    #[test]
+    fn compressor_gain_does_not_ride_a_bass_waveform() {
+        let mut c = Compressor::new(SR);
+        let (attack, release) = (time_coef(1.0, SR), time_coef(50.0, SR));
+        let w = 2.0 * PI * 100.0 / SR;
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for i in 0..96_000 {
+            let mut f = [(w * i as f32).sin() * 0.5; 2];
+            let gr = c.process(&mut f, -18.0, 4.0, attack, release, 0.0);
+            if i > 48_000 {
+                lo = lo.min(gr);
+                hi = hi.max(gr);
+            }
+        }
+        // Without the detector hold the reduction swung by about 1 dB inside every cycle
+        assert!(hi - lo < 0.05, "gain reduction ripples {} dB", hi - lo);
     }
 
     #[test]

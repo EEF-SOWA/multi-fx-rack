@@ -524,7 +524,7 @@ fn gain_param(name: &str, min_db: f32, max_db: f32) -> FloatParam {
 impl Default for RackParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(1500, 760),
+            editor_state: EguiState::from_size(1436, 700),
             amp: AmpParams {
                 on: BoolParam::new("Amp On", false),
                 gain: db_param("Gain", 18.0, 0.0, 40.0),
@@ -948,6 +948,9 @@ const GRP_TIME: Color32 = Color32::from_rgb(0xA5, 0x8F, 0xD6);
 const GRP_TIME_DIM: Color32 = Color32::from_rgb(0x66, 0x56, 0x8A);
 const GRP_OUT: Color32 = Color32::from_rgb(0x6F, 0xCF, 0xA0);
 const GRP_OUT_DIM: Color32 = Color32::from_rgb(0x3F, 0x80, 0x62);
+// RANDOM is a utility, not an output stage: give it the shell's warm key color.
+const GRP_UTIL: Color32 = Color32::from_rgb(0xD9, 0xCF, 0xA7);
+const GRP_UTIL_DIM: Color32 = Color32::from_rgb(0x7A, 0x73, 0x58);
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Group {
@@ -956,6 +959,7 @@ pub enum Group {
     Dyn,
     Time,
     Out,
+    Util,
 }
 
 impl Group {
@@ -966,6 +970,7 @@ impl Group {
             Self::Dyn => GRP_DYN,
             Self::Time => GRP_TIME,
             Self::Out => GRP_OUT,
+            Self::Util => GRP_UTIL,
         }
     }
 
@@ -976,6 +981,7 @@ impl Group {
             Self::Dyn => GRP_DYN_DIM,
             Self::Time => GRP_TIME_DIM,
             Self::Out => GRP_OUT_DIM,
+            Self::Util => GRP_UTIL_DIM,
         }
     }
 }
@@ -1011,18 +1017,21 @@ const OUTPUT_INDEX: usize = 22;
 const _: () = {
     assert!(CHAIN.len() == 23);
     assert!(matches!(CHAIN[OUTPUT_INDEX].1, Group::Out));
-    // The last row is laid out as ..., RANDOM, OUTPUT spanning the final two columns
+    // The last row is ..., OUTPUT spanning two columns, then the RANDOM utility card
     assert!(OUTPUT_INDEX % COLS == COLS - 3 && OUTPUT_INDEX / COLS == ROWS - 1);
+    assert!(OUTPUT_INDEX % COLS + 2 == RANDOM_COL);
 };
 
 /// Cards per grid row
 const COLS: usize = 5;
 /// Grid rows: the chain plus OUTPUT's extra column and the RANDOM card fill 25 cells
 const ROWS: usize = 5;
+/// RANDOM sits right of OUTPUT's two-column span, outside the signal chain
+const RANDOM_COL: usize = COLS - 1;
 
-// Layout tokens (canvas 1500x760, lcd content 1192x660)
+// Layout tokens (canvas 1436x700, lcd content 1192x600)
 const CARD_W: f32 = 232.0;
-const CARD_H: f32 = 112.0;
+const CARD_H: f32 = 100.0;
 const CARD_GAP: f32 = 8.0;
 const HEADER_H: f32 = 16.0;
 const HEADER_GAP: f32 = 8.0;
@@ -1043,6 +1052,28 @@ const PIP_SIZE: f32 = 3.0;
 const BADGE_W: f32 = 24.0;
 const BADGE_H: f32 = 14.0;
 const LAMP_RADIUS: f32 = 5.0;
+/// Silkscreen is drawn on an 8 px grid, so text sizes are multiples of 8 to stay sharp.
+const TEXT_SMALL: f32 = 8.0;
+const TEXT_TITLE: f32 = 16.0;
+
+/// The screen's pixel font, put first in the monospace family that all rack text uses. Tooltips
+/// keep egui's proportional font. Silkscreen has capitals only, so labels render in caps.
+fn rack_fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        "silkscreen".to_owned(),
+        Arc::new(egui::FontData::from_static(include_bytes!(
+            "../assets/Silkscreen-Regular.ttf"
+        ))),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Monospace)
+        .or_default()
+        .insert(0, "silkscreen".to_owned());
+    fonts
+}
+
 /// Set by `card` before it draws its knobs: whether their labels and values are shown.
 const REVEAL_ID: &str = "fxrack_reveal";
 const RAIL_SLOT_GAP: f32 = 4.0;
@@ -1189,7 +1220,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         b_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
         "B",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(TEXT_SMALL),
         TEXT_2,
     );
 
@@ -1203,7 +1234,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         a_center + egui::vec2(0.0_f32, 20.0_f32),
         egui::Align2::CENTER_CENTER,
         "A",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(TEXT_SMALL),
         TEXT_2,
     );
 
@@ -1239,7 +1270,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         select_rect.center() + egui::vec2(0.0_f32, -10.0_f32),
         egui::Align2::CENTER_CENTER,
         "SELECT",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(TEXT_SMALL),
         TEXT_2,
     );
 
@@ -1254,7 +1285,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         start_rect.center() + egui::vec2(0.0_f32, -10.0_f32),
         egui::Align2::CENTER_CENTER,
         "START",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(TEXT_SMALL),
         TEXT_2,
     );
 }
@@ -1282,24 +1313,25 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
         led_pos + egui::vec2(10.0_f32, 0.0_f32),
         egui::Align2::LEFT_CENTER,
         "POWER",
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(TEXT_SMALL),
         TEXT_3,
     );
 
     // Wordmark below the screen: MULTI FX ADVANCE
     let wordmark_y = bezel_rect.bottom() - 14.0_f32;
     painter.text(
-        egui::pos2(bezel_rect.center().x - 30.0_f32, wordmark_y),
-        egui::Align2::CENTER_CENTER,
+        // The two words meet at the bezel's center, whatever their widths
+        egui::pos2(bezel_rect.center().x - 5.0_f32, wordmark_y),
+        egui::Align2::RIGHT_CENTER,
         "MULTI FX",
-        egui::FontId::monospace(12.0),
+        egui::FontId::monospace(TEXT_TITLE),
         Color32::from_rgb(0xd2, 0xd8, 0xeb),
     );
     painter.text(
-        egui::pos2(bezel_rect.center().x + 36.0_f32, wordmark_y),
-        egui::Align2::CENTER_CENTER,
+        egui::pos2(bezel_rect.center().x + 5.0_f32, wordmark_y),
+        egui::Align2::LEFT_CENTER,
         "ADVANCE",
-        egui::FontId::monospace(12.0),
+        egui::FontId::monospace(TEXT_TITLE),
         Color32::from_rgb(0x3e, 0x8f, 0xf7),
     );
 }
@@ -1379,8 +1411,13 @@ fn card(
     let painter = card_ui.painter().with_clip_rect(rect);
     // An enabled card lights up in its group color; a bypassed one stays dark
     let (fill, border) = if enabled {
-        // OUTPUT is always on, so it stays quiet and leaves the glow to RANDOM and the lit modules
-        let base = if index == OUTPUT_INDEX { 0.08 } else { 0.2 };
+        // OUTPUT and RANDOM are always available, so they stay quiet and leave the glow to the
+        // modules that are actually switched on
+        let base = if index == OUTPUT_INDEX || index == CHAIN.len() {
+            0.08
+        } else {
+            0.2
+        };
         let glow = if hovered || focused { base + 0.1 } else { base };
         (CARD_ON.lerp_to_gamma(group.color(), glow), group.color())
     } else if hovered || focused {
@@ -1453,7 +1490,7 @@ fn card(
         } else {
             "RND".to_owned()
         },
-        egui::FontId::monospace(11.0),
+        egui::FontId::monospace(TEXT_SMALL),
         if badge_on { ON_INK } else { TEXT_3 },
     );
 
@@ -1467,7 +1504,7 @@ fn card(
         title_pos,
         egui::Align2::LEFT_CENTER,
         title,
-        egui::FontId::monospace(12.0),
+        egui::FontId::monospace(TEXT_TITLE),
         if enabled { TEXT_1 } else { TEXT_2 },
     );
 
@@ -1570,7 +1607,7 @@ fn label_spacing_for(width: f32, text: &str) -> f32 {
 fn label_spacing(painter: &egui::Painter, text: &str) -> f32 {
     let galley = painter.layout_no_wrap(
         text.to_owned(),
-        egui::FontId::monospace(10.0),
+        egui::FontId::monospace(TEXT_SMALL),
         TEXT_2,
     );
     label_spacing_for(galley.size().x, text)
@@ -1742,7 +1779,7 @@ fn knob<P: Param>(
             &painter,
             egui::pos2(cell.center().x, rect.bottom() + 7.0_f32),
             label,
-            10.0_f32,
+            TEXT_SMALL,
             // TEXT_2 drops to about 4:1 on a lit card's tint
             if enabled { TEXT_1 } else { TEXT_2 },
             label_sp,
@@ -1752,7 +1789,7 @@ fn knob<P: Param>(
             &painter,
             egui::pos2(cell.center().x, rect.bottom() + 20.0_f32),
             &shown,
-            10.0_f32,
+            TEXT_SMALL,
             if enabled { TEXT_1 } else { TEXT_2 },
             spacing,
         );
@@ -1816,7 +1853,7 @@ fn division_at(
             r.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::monospace(10.0),
+            egui::FontId::monospace(TEXT_SMALL),
             if selected {
                 ON_INK
             } else if enabled {
@@ -1835,7 +1872,7 @@ fn division_at(
         &painter,
         egui::pos2(cell.center().x, cell.top() + 58.0_f32),
         "DIV",
-        10.0_f32,
+        TEXT_SMALL,
         TEXT_2,
         0.0_f32,
     );
@@ -2090,6 +2127,7 @@ impl Plugin for MultiFxRack {
                 visuals.panel_fill = PANEL_FILL;
                 visuals.override_text_color = Some(TEXT_1);
                 egui_ctx.set_visuals(visuals);
+                egui_ctx.set_fonts(rack_fonts());
             },
             move |egui_ctx, setter, _state| {
                 egui::CentralPanel::default()
@@ -2131,20 +2169,20 @@ impl Plugin for MultiFxRack {
                         );
 
                         let bezel_rect = egui::Rect::from_min_max(
-                            full_rect.min + egui::vec2(136.0_f32, 16.0_f32),
+                            full_rect.min + egui::vec2(104.0_f32, 16.0_f32),
                             full_rect.min
                                 + egui::vec2(
-                                    full_rect.width() - 136.0_f32,
+                                    full_rect.width() - 104.0_f32,
                                     full_rect.height() - 16.0_f32,
                                 ),
                         );
                         draw_screen_bezel(ui.painter(), bezel_rect);
 
                         let lcd_rect = egui::Rect::from_min_max(
-                            full_rect.min + egui::vec2(146.0_f32, 38.0_f32),
+                            full_rect.min + egui::vec2(114.0_f32, 38.0_f32),
                             full_rect.min
                                 + egui::vec2(
-                                    full_rect.width() - 146.0_f32,
+                                    full_rect.width() - 114.0_f32,
                                     full_rect.height() - 46.0_f32,
                                 ),
                         );
@@ -2156,7 +2194,7 @@ impl Plugin for MultiFxRack {
                             egui::StrokeKind::Inside,
                         );
 
-                        // 1500x760 canvas -> lcd 1208x676 -> content 1192x660
+                        // 1436x700 canvas -> lcd 1208x616 -> content 1192x600
                         let content = lcd_rect.shrink(8.0_f32);
                         let focus: usize = ui.memory(|m| {
                             m.data
@@ -2178,7 +2216,7 @@ impl Plugin for MultiFxRack {
                                     egui::pos2(header.left(), header.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     "23-SLOT STEREO FX ENGINE",
-                                    egui::FontId::monospace(11.0),
+                                    egui::FontId::monospace(TEXT_SMALL),
                                     TEXT_2,
                                 );
                                 painter.text(
@@ -2186,7 +2224,7 @@ impl Plugin for MultiFxRack {
                                     egui::Align2::RIGHT_CENTER,
                                     // B steps back through the last rolls; this counts how many remain
                                     format!("UNDO {:02}", undo_depth(ui)),
-                                    egui::FontId::monospace(10.0),
+                                    egui::FontId::monospace(TEXT_SMALL),
                                     if undo_depth(ui) > 0 { GRP_OUT } else { TEXT_3 },
                                 );
 
@@ -2205,10 +2243,8 @@ impl Plugin for MultiFxRack {
                                         }
                                         let (title, group) = CHAIN[i];
                                         let card_rect = egui::Rect::from_min_size(
-                                            // OUTPUT sits right of the RANDOM card and fills the row
                                             grid + egui::vec2(
-                                                (col + usize::from(i == OUTPUT_INDEX)) as f32
-                                                    * (CARD_W + CARD_GAP),
+                                                col as f32 * (CARD_W + CARD_GAP),
                                                 row as f32 * row_step,
                                             ),
                                             egui::vec2(
@@ -2451,11 +2487,9 @@ impl Plugin for MultiFxRack {
 
                                 // RANDOM isn't part of the signal chain
                                 let random_index = CHAIN.len();
-                                // In the middle of the last row, where OUTPUT would otherwise start
-                                let random_col = OUTPUT_INDEX % COLS;
                                 let random_rect = egui::Rect::from_min_size(
                                     grid + egui::vec2(
-                                        random_col as f32 * (CARD_W + CARD_GAP),
+                                        RANDOM_COL as f32 * (CARD_W + CARD_GAP),
                                         (OUTPUT_INDEX / COLS) as f32 * row_step,
                                     ),
                                     egui::vec2(CARD_W, CARD_H),
@@ -2465,12 +2499,12 @@ impl Plugin for MultiFxRack {
                                     random_rect,
                                     random_index,
                                     "RANDOM",
-                                    Group::Out,
+                                    Group::Util,
                                     None,
                                     setter,
                                     focus == random_index,
                                     |ui, on| {
-                                        let group = Group::Out;
+                                        let group = Group::Util;
                                         let mut a = false;
                                         a |= knob_at(ui, 0, &p.random_amount, setter, group, on);
                                         a |= knob_at(ui, 1, &p.random_range, setter, group, on);
@@ -2489,7 +2523,7 @@ impl Plugin for MultiFxRack {
                                     ),
                                     egui::Align2::RIGHT_CENTER,
                                     "CLICK TO ROLL",
-                                    egui::FontId::monospace(10.0),
+                                    egui::FontId::monospace(TEXT_SMALL),
                                     TEXT_2,
                                 );
 
@@ -2498,12 +2532,6 @@ impl Plugin for MultiFxRack {
                                     for col in 0..COLS - 1 {
                                         if row * COLS + col + 1 >= CHAIN.len() {
                                             break;
-                                        }
-                                        // RANDOM isn't in the signal path, so no arrows touch it
-                                        if row == OUTPUT_INDEX / COLS
-                                            && (col + 1 == random_col || col == random_col)
-                                        {
-                                            continue;
                                         }
                                         let cx = grid.x
                                             + (col + 1) as f32 * CARD_W
@@ -2597,7 +2625,7 @@ impl Plugin for MultiFxRack {
                                         slot.center(),
                                         egui::Align2::CENTER_CENTER,
                                         label,
-                                        egui::FontId::monospace(10.0),
+                                        egui::FontId::monospace(TEXT_SMALL),
                                         if onp { ON_INK } else { TEXT_2 },
                                     );
                                 }
@@ -2626,7 +2654,7 @@ impl Plugin for MultiFxRack {
                                 egui::pos2(lcd_rect.right() + 14.0_f32, y),
                                 egui::Align2::LEFT_CENTER,
                                 format!("> {:02}", row * COLS + 1),
-                                egui::FontId::monospace(10.0),
+                                egui::FontId::monospace(TEXT_SMALL),
                                 TEXT_2,
                             );
                         }
@@ -3089,10 +3117,11 @@ mod tests {
     #[test]
     fn knob_text_fits_40px_cell() {
         let ctx = egui::Context::default();
+        ctx.set_fonts(rack_fonts());
         ctx.begin_pass(egui::RawInput::default());
         let width = |text: &str| {
             ctx.fonts(|f| {
-                f.layout_no_wrap(text.to_owned(), egui::FontId::monospace(10.0), TEXT_2)
+                f.layout_no_wrap(text.to_owned(), egui::FontId::monospace(TEXT_SMALL), TEXT_2)
                     .size()
                     .x
             })

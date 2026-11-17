@@ -1,6 +1,6 @@
 //! Chorus, phaser, bitcrusher and stereo widener. Buffers are sized in `new()`, so `process()` never allocates.
 
-use crate::fx::{mix_into, Biquad, BiquadKind, DelayLine, Frame};
+use crate::fx::{mix_equal_power, mix_into, Biquad, BiquadKind, DelayLine, Frame};
 use std::f32::consts::PI;
 
 // ---------------------------------------------------------------------------------------------
@@ -40,7 +40,8 @@ impl Chorus {
             wet[ch] = self.lines[ch].read(delay_ms * 0.001 * sr);
             self.lines[ch].write(frame[ch]);
         }
-        mix_into(frame, wet, mix);
+        // The voice is a detuned copy, not in phase with the dry signal: a linear mix lost 2.6 dB at 50%
+        mix_equal_power(frame, wet, mix);
     }
 }
 
@@ -439,6 +440,28 @@ mod tests {
             c.process(&mut f, 10.0, 30.0, 1.0, SR);
             assert!(f.iter().all(|x| x.is_finite() && x.abs() < 4.0));
         }
+    }
+
+    #[test]
+    fn chorus_at_half_mix_keeps_the_level() {
+        let mut c = Chorus::new(SR);
+        let mut seed = 0x1234_5678u32;
+        let mut noise = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 23) as f32 - 1.0
+        };
+        let (mut dry, mut out) = (0.0f64, 0.0f64);
+        for i in 0..96_000 {
+            let x = [noise(), noise()];
+            let mut f = x;
+            c.process(&mut f, 0.8, 3.0, 0.5, SR);
+            if i > 4_800 {
+                dry += (x[0] * x[0]) as f64;
+                out += (f[0] * f[0]) as f64;
+            }
+        }
+        let db = 10.0 * (out / dry).log10();
+        assert!(db.abs() < 1.0, "level changed by {db} dB");
     }
 
     #[test]

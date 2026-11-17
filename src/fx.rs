@@ -38,6 +38,17 @@ pub fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
     }
 }
 
+/// Dry/wet blend for a wet signal that is not in phase with the dry one (grains, a chorus voice).
+/// A linear crossfade of two unrelated signals dips 3 dB at 50%; sin/cos gains keep the power.
+pub fn mix_equal_power(frame: &mut Frame, wet: Frame, mix: f32) {
+    if mix > 0.0 {
+        let (wet_gain, dry_gain) = (0.5 * PI * mix).sin_cos();
+        for ch in 0..2 {
+            frame[ch] = frame[ch] * dry_gain + wet[ch] * wet_gain;
+        }
+    }
+}
+
 /// Linear 0..1 fade used for click-free module bypass.
 pub struct Ramp {
     value: f32,
@@ -236,9 +247,10 @@ impl Granulizer {
             g.age += 1;
             g.active = g.age < g.len;
         }
-        // Overlapping uncorrelated grains add in power, so normalize by sqrt of the overlap
-        let gain = 1.0 / (density * size as f32 / sr).max(1.0).sqrt();
-        mix_into(frame, wet.map(|w| w * gain), mix);
+        // Overlapping uncorrelated grains add in power, so normalize by sqrt of the overlap. A Hann
+        // window passes 0.375 of a grain's power, which left the wet signal 4 dB under the dry
+        let gain = 1.0 / (0.375 * (density * size as f32 / sr).max(1.0)).sqrt();
+        mix_equal_power(frame, wet.map(|w| w * gain), mix);
 
         self.write = (self.write + 1) % n;
     }
@@ -426,8 +438,12 @@ impl ReverbCore {
     }
 
     /// `decay` 0..1 maps to comb feedback 0.7..0.98.
+    pub fn comb_feedback(decay: f32) -> f32 {
+        0.7 + 0.28 * decay
+    }
+
     pub fn tick(&mut self, input: f32, decay: f32) -> f32 {
-        let feedback = 0.7 + 0.28 * decay;
+        let feedback = Self::comb_feedback(decay);
         let damp = self.damp;
         let mut s: f32 = self
             .combs
@@ -440,6 +456,11 @@ impl ReverbCore {
         s
     }
 }
+
+/// Gain of the pitch-shifted feedback at full Shimmer, before scaling by `1 - comb feedback`. The
+/// tail stops decaying near 2.5 at every decay setting and sample rate; above that the loop grew
+/// until tanh caught it and droned forever (+26 dBFS of wet at the old, unscaled gain).
+const SHIMMER_FEEDBACK: f32 = 2.0;
 
 struct ShimmerChannel {
     reverb: ReverbCore,
@@ -478,8 +499,10 @@ impl Shimmer {
     pub fn process(&mut self, frame: &mut Frame, decay: f32, amount: f32, mix: f32) {
         let mut wet = [0.0; 2];
         for (ch, c) in self.channels.iter_mut().enumerate() {
-            // tanh keeps the pitch-shifted feedback loop bounded at any setting
-            let input = 0.05 * (frame[ch] + amount * c.feedback);
+            // The reverb's gain grows as 1 / (1 - comb feedback), so the loop gain is scaled back
+            // by that much to stay under one at every decay; tanh is only a safety net
+            let regen = amount * SHIMMER_FEEDBACK * (1.0 - ReverbCore::comb_feedback(decay));
+            let input = 0.05 * (frame[ch] + regen * c.feedback);
             let s = c.reverb.tick(input, decay);
             // The octave-up shifter reads at double speed, so it must not see the top octave
             c.feedback = c.shifter.tick(c.lp.tick(s), 2.0).tanh();
@@ -1238,8 +1261,12 @@ mod tests {
             }
             peak
         };
-        assert!(peak(15_000.0) < 1e-3, "folded alias {}", peak(15_000.0));
-        assert!(peak(4_000.0) > 0.1, "wanted tone {}", peak(4_000.0));
+        let (alias, wanted) = (peak(15_000.0), peak(4_000.0));
+        assert!(wanted > 0.1, "wanted tone {wanted}");
+        assert!(
+            alias < 0.01 * wanted,
+            "folded alias {alias} against {wanted}"
+        );
     }
 
     #[test]
@@ -1323,6 +1350,54 @@ mod tests {
             }
             assert!(f.iter().all(|x| x.is_finite() && x.abs() < 4.0));
         }
+    }
+
+    #[test]
+    fn shimmer_tail_dies_away_at_full_shimmer() {
+        for decay in [0.0, 0.7, 1.0] {
+            let mut s = Shimmer::new(48_000.0);
+            let mut rng = Rng(0x1234_5678);
+            let (mut early, mut late) = (0.0f64, 0.0f64);
+            for i in 0..48_000 * 12 {
+                let mut f = if i < 48_000 {
+                    [rng.next() - 0.5, rng.next() - 0.5]
+                } else {
+                    [0.0; 2]
+                };
+                s.process(&mut f, decay, 1.0, 1.0);
+                let power = (f[0] * f[0] + f[1] * f[1]) as f64;
+                match i / 48_000 {
+                    3 => early += power,
+                    11 => late += power,
+                    _ => {}
+                }
+            }
+            // The unscaled loop held or grew its level here instead of losing it
+            let drop_db = 10.0 * (early / late.max(1e-30)).log10();
+            assert!(
+                drop_db > 6.0,
+                "decay {decay}: tail fell only {drop_db} dB in 8 s"
+            );
+        }
+    }
+
+    #[test]
+    fn granulizer_wet_is_about_as_loud_as_the_dry_signal() {
+        let sr = 48_000.0;
+        let mut g = Granulizer::new(96_000);
+        let mut rng = Rng(0x1234_5678);
+        let (mut dry, mut wet) = (0.0f64, 0.0f64);
+        for i in 0..144_000 {
+            let x = [rng.next() - 0.5, rng.next() - 0.5];
+            let mut f = x;
+            g.process(&mut f, 3840, 15.0, 4800.0, 1.0, 1.0, sr, true);
+            if i > 48_000 {
+                dry += (x[0] * x[0]) as f64;
+                wet += (f[0] * f[0]) as f64;
+            }
+        }
+        let db = 10.0 * (wet / dry).log10();
+        assert!(db.abs() < 1.5, "wet is {db} dB against dry");
     }
 
     #[test]
