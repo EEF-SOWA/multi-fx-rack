@@ -2,8 +2,8 @@
 //! block that runs them. Everything here is constructed at the oversampled rate.
 
 use crate::fx::{
-    mix_into, time_coef, Adaa, Biquad, BiquadKind, DcBlocker, Frame, OnePole, Oversampler, Ramp,
-    MAX_OVERSAMPLING,
+    init_ln_cosh, mix_into, time_coef, Adaa, Biquad, BiquadKind, DcBlocker, Frame, OnePole,
+    Oversampler, Ramp, MAX_OVERSAMPLING,
 };
 
 fn db_to_gain(db: f32) -> f32 {
@@ -92,8 +92,8 @@ impl Compressor {
 // ---------------------------------------------------------------------------------------------
 
 /// Biased tanh, ADAA'd; subtracting tanh(bias) keeps silence at zero.
-fn triode(aa: &mut Adaa, x: f32, drive: f32, bias: f32) -> f32 {
-    aa.tanh(x * drive + bias) - bias.tanh()
+fn triode(aa: &mut Adaa, x: f32, drive: f32, bias: f32, bias_tanh: f32) -> f32 {
+    aa.tanh(x * drive + bias) - bias_tanh
 }
 
 pub struct Tube {
@@ -115,11 +115,28 @@ impl Tube {
     }
 
     /// `drive` is linear gain, `bias` 0..0.6 adds asymmetry (even harmonics).
+    #[cfg(test)]
     pub fn process(&mut self, frame: &mut Frame, drive: f32, bias: f32, mix: f32) {
+        self.process_with_bias(frame, drive, bias, bias.tanh(), mix);
+    }
+
+    pub fn process_with_bias(
+        &mut self,
+        frame: &mut Frame,
+        drive: f32,
+        bias: f32,
+        bias_tanh: f32,
+        mix: f32,
+    ) {
         for ch in 0..2 {
             // Divide by drive so turning it up adds color, not just level
-            let wet =
-                self.dc[ch].tick(triode(&mut self.aa[ch], frame[ch], drive, bias)) / drive.sqrt();
+            let wet = self.dc[ch].tick(triode(
+                &mut self.aa[ch],
+                frame[ch],
+                drive,
+                bias,
+                bias_tanh,
+            )) / drive.sqrt();
             frame[ch] += (wet - frame[ch]) * mix;
         }
     }
@@ -152,12 +169,31 @@ impl DualTriode {
     }
 
     /// `lp` is the interstage lowpass coefficient from `OnePole::coef`.
+    #[cfg(test)]
     pub fn process(&mut self, frame: &mut Frame, drive: f32, bias: f32, lp: f32) {
+        self.process_with_bias(frame, drive, bias, bias.tanh(), (bias * 0.6).tanh(), lp);
+    }
+
+    pub fn process_with_bias(
+        &mut self,
+        frame: &mut Frame,
+        drive: f32,
+        bias: f32,
+        bias_tanh: f32,
+        bias2_tanh: f32,
+        lp: f32,
+    ) {
         for ch in 0..2 {
-            let a = -triode(&mut self.aa[ch][0], frame[ch], drive, bias);
+            let a = -triode(&mut self.aa[ch][0], frame[ch], drive, bias, bias_tanh);
             let a = self.interstage[ch].lowpass(a, lp);
             // Second half runs at lower gain and bias, as in a typical preamp
-            let b = -triode(&mut self.aa[ch][1], a, 1.0 + drive * 0.5, bias * 0.6);
+            let b = -triode(
+                &mut self.aa[ch][1],
+                a,
+                1.0 + drive * 0.5,
+                bias * 0.6,
+                bias2_tanh,
+            );
             frame[ch] = self.dc[ch].tick(b) / drive.sqrt();
         }
     }
@@ -169,6 +205,8 @@ impl DualTriode {
 
 pub struct Amp {
     sr: f32,
+    bias_tanh: f32,
+    tone_used: bool,
     input_hp: [Biquad; 2],
     aa: [Adaa; 2],
     dc: [DcBlocker; 2],
@@ -194,6 +232,8 @@ impl Amp {
         };
         Self {
             sr,
+            bias_tanh: 0.2f32.tanh(),
+            tone_used: false,
             input_hp: filter(BiquadKind::Highpass, 90.0, 0.707),
             aa: [Adaa::default(); 2],
             dc: [DcBlocker::new(sr); 2],
@@ -221,6 +261,7 @@ impl Amp {
     }
 
     pub fn set_tone(&mut self, s: &AmpSettings) {
+        self.tone_used |= s.bass_db != 0.0 || s.mid_db != 0.0 || s.treble_db != 0.0;
         for ch in 0..2 {
             self.bass[ch].set(BiquadKind::LowShelf(s.bass_db), 120.0, 0.707, self.sr);
             self.mid[ch].set(BiquadKind::Peak(s.mid_db), 700.0, 0.7, self.sr);
@@ -231,8 +272,18 @@ impl Amp {
     pub fn process(&mut self, frame: &mut Frame, gain: f32, level: f32) {
         for ch in 0..2 {
             let x = self.input_hp[ch].tick(frame[ch]);
-            let x = self.dc[ch].tick(triode(&mut self.aa[ch], x, gain, 0.2));
-            let x = self.treble[ch].tick(self.mid[ch].tick(self.bass[ch].tick(x)));
+            let x = self.dc[ch].tick(triode(
+                &mut self.aa[ch],
+                x,
+                gain,
+                0.2,
+                self.bias_tanh,
+            ));
+            let x = if self.tone_used {
+                self.treble[ch].tick(self.mid[ch].tick(self.bass[ch].tick(x)))
+            } else {
+                x
+            };
             // Divided by sqrt(gain) like the other stages, so Gain adds grit more than level:
             // without it, switching the amp on at its defaults was 7 dB louder
             frame[ch] = self.cab_hp[ch].tick(self.cab_lp[ch].tick(x)) * level / gain.sqrt();
@@ -248,6 +299,7 @@ pub struct Tape {
     comp: Compressor,
     attack: f32,
     release: f32,
+    bias_tanh: f32,
     head_bump: [Biquad; 2],
     aa: [Adaa; 2],
     dc: [DcBlocker; 2],
@@ -262,6 +314,7 @@ impl Tape {
             comp: Compressor::new(sr),
             attack: time_coef(15.0, sr),
             release: time_coef(250.0, sr),
+            bias_tanh: 0.08f32.tanh(),
             head_bump: [bump; 2],
             aa: [Adaa::default(); 2],
             dc: [DcBlocker::new(sr); 2],
@@ -288,7 +341,13 @@ impl Tape {
             .process(&mut x, threshold, 3.0, self.attack, self.release, makeup);
         for ch in 0..2 {
             let y = self.head_bump[ch].tick(x[ch]);
-            let y = self.dc[ch].tick(triode(&mut self.aa[ch], y, drive, 0.08)) / drive.sqrt();
+            let y = self.dc[ch].tick(triode(
+                &mut self.aa[ch],
+                y,
+                drive,
+                0.08,
+                self.bias_tanh,
+            )) / drive.sqrt();
             x[ch] = self.hf_loss[ch].lowpass(y, lp);
         }
         for ch in 0..2 {
@@ -394,10 +453,19 @@ pub struct ColorChain {
     clip_aa: [Adaa; 2],
     tone_wait: u32,
     tone: [f32; 3],
+    triode_lp_hz: f32,
+    triode_lp: f32,
+    tape_age: f32,
+    tape_lp: f32,
+    comp_attack_ms: f32,
+    comp_attack: f32,
+    comp_release_ms: f32,
+    comp_release: f32,
 }
 
 impl ColorChain {
     pub fn new(sr: f32, fade_ms: f32) -> Self {
+        init_ln_cosh();
         let factor = Oversampler::factor_for(sr);
         let sub_sr = sr * factor as f32;
         let ramp = || Ramp::new(sr, fade_ms);
@@ -423,6 +491,14 @@ impl ColorChain {
             tone_wait: 0,
             // NaN never compares equal, so the first frame always sets the coefficients
             tone: [f32::NAN; 3],
+            triode_lp_hz: f32::NAN,
+            triode_lp: 0.0,
+            tape_age: f32::NAN,
+            tape_lp: 0.0,
+            comp_attack_ms: f32::NAN,
+            comp_attack: 0.0,
+            comp_release_ms: f32::NAN,
+            comp_release: 0.0,
         }
     }
 
@@ -477,17 +553,42 @@ impl ColorChain {
             }
             self.tone_wait = self.tone_wait.saturating_sub(1);
         }
+        let (mut tube_bias_tanh, mut triode_bias_tanh, mut triode_bias2_tanh) = (0.0, 0.0, 0.0);
+        if tube_on > 0.0 {
+            tube_bias_tanh = c.tube_bias.tanh();
+        }
+        if triode_on > 0.0 {
+            triode_bias_tanh = c.triode_bias.tanh();
+            triode_bias2_tanh = (c.triode_bias * 0.6).tanh();
+        }
         let (mut triode_lp, mut tape_lp) = (0.0, 0.0);
         if triode_on > 0.0 {
-            triode_lp = OnePole::coef(c.triode_tone_hz, self.sub_sr);
+            if c.triode_tone_hz != self.triode_lp_hz {
+                self.triode_lp_hz = c.triode_tone_hz;
+                self.triode_lp = OnePole::coef(c.triode_tone_hz, self.sub_sr);
+            }
+            triode_lp = self.triode_lp;
         }
         if tape_on > 0.0 {
-            tape_lp = OnePole::coef(18_000.0 - 12_000.0 * c.tape_age, self.sub_sr);
+            if c.tape_age != self.tape_age {
+                self.tape_age = c.tape_age;
+                self.tape_lp =
+                    OnePole::coef(18_000.0 - 12_000.0 * c.tape_age, self.sub_sr);
+            }
+            tape_lp = self.tape_lp;
         }
         let (mut comp_attack, mut comp_release) = (0.0, 0.0);
         if comp_on > 0.0 {
-            comp_attack = time_coef(c.comp_attack_ms, self.sub_sr);
-            comp_release = time_coef(c.comp_release_ms, self.sub_sr);
+            if c.comp_attack_ms != self.comp_attack_ms {
+                self.comp_attack_ms = c.comp_attack_ms;
+                self.comp_attack = time_coef(c.comp_attack_ms, self.sub_sr);
+            }
+            if c.comp_release_ms != self.comp_release_ms {
+                self.comp_release_ms = c.comp_release_ms;
+                self.comp_release = time_coef(c.comp_release_ms, self.sub_sr);
+            }
+            comp_attack = self.comp_attack;
+            comp_release = self.comp_release;
         }
 
         let up = [self.os[0].up(x[0]), self.os[1].up(x[1])];
@@ -498,11 +599,23 @@ impl ColorChain {
                 self.amp.process(s, c.amp_gain, c.amp_level)
             });
             with_fade(&mut s, tube_on, |s| {
-                self.tube.process(s, c.tube_drive, c.tube_bias, c.tube_mix)
+                self.tube.process_with_bias(
+                    s,
+                    c.tube_drive,
+                    c.tube_bias,
+                    tube_bias_tanh,
+                    c.tube_mix,
+                )
             });
             with_fade(&mut s, triode_on, |s| {
-                self.triode
-                    .process(s, c.triode_drive, c.triode_bias, triode_lp)
+                self.triode.process_with_bias(
+                    s,
+                    c.triode_drive,
+                    c.triode_bias,
+                    triode_bias_tanh,
+                    triode_bias2_tanh,
+                    triode_lp,
+                )
             });
             with_fade(&mut s, drive_on, |s| {
                 for ch in 0..2 {

@@ -2,6 +2,7 @@
 //! once in `new()` (called from `initialize()`), so `process()` never allocates.
 
 use std::f32::consts::PI;
+use std::sync::OnceLock;
 
 /// Stereo frame; mono hosts just leave channel 1 at zero.
 pub type Frame = [f32; 2];
@@ -22,10 +23,17 @@ impl Rng {
 /// which a modulated delay turns into audible amplitude wobble.
 pub fn read_hermite(buf: &[f32], pos: f32) -> f32 {
     let n = buf.len();
-    let i = pos.floor() as usize % n;
-    let t = pos - pos.floor();
-    let (xm, x0) = (buf[(i + n - 1) % n], buf[i]);
-    let (x1, x2) = (buf[(i + 1) % n], buf[(i + 2) % n]);
+    debug_assert!(pos >= 0.0 && pos <= n as f32);
+    // Adding the buffer length can round a tiny negative offset up to n itself.
+    let pos = if pos >= n as f32 { pos - n as f32 } else { pos };
+    let i = pos as usize;
+    let i = if i >= n { i % n } else { i };
+    let t = pos - i as f32;
+    let im = if i == 0 { n - 1 } else { i - 1 };
+    let i1 = if i + 1 == n { 0 } else { i + 1 };
+    let i2 = if i1 + 1 == n { 0 } else { i1 + 1 };
+    let (xm, x0) = (buf[im], buf[i]);
+    let (x1, x2) = (buf[i1], buf[i2]);
     let c1 = 0.5 * (x1 - xm);
     let c2 = xm - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
     let c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1);
@@ -33,6 +41,9 @@ pub fn read_hermite(buf: &[f32], pos: f32) -> f32 {
 }
 
 pub fn mix_into(frame: &mut Frame, wet: Frame, mix: f32) {
+    if mix <= 0.0 {
+        return;
+    }
     for ch in 0..2 {
         frame[ch] += (wet[ch] - frame[ch]) * mix;
     }
@@ -90,6 +101,52 @@ impl Ramp {
 
 /// First-order antiderivative anti-aliasing (Parker et al., DAFx 2016) for memoryless shapers.
 /// Costs half a sample of delay; runs in f64 because F(x1) - F(x0) cancels badly in f32.
+const LN_COSH_STEP: f64 = 16.0 / 1024.0;
+const LN_COSH_LEN: usize = 1025;
+static LN_COSH_TABLE: OnceLock<[[f64; 6]; LN_COSH_LEN]> = OnceLock::new();
+
+/// Builds the table on the init thread. The audio path only reads it.
+pub fn init_ln_cosh() {
+    let _ = ln_cosh_table();
+}
+
+fn ln_cosh_table() -> &'static [[f64; 6]; LN_COSH_LEN] {
+    LN_COSH_TABLE.get_or_init(|| {
+        let mut table = [[0.0; 6]; LN_COSH_LEN];
+        for (i, v) in table.iter_mut().enumerate() {
+            let a = i as f64 * LN_COSH_STEP;
+            let tanh = a.tanh();
+            let sech2 = 1.0 - tanh * tanh;
+            *v = [
+                a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2,
+                tanh,
+                0.5 * sech2,
+                -sech2 * tanh / 3.0,
+                sech2 * (2.0 * tanh * tanh - sech2) / 12.0,
+                sech2 * tanh * (2.0 * sech2 - tanh * tanh) / 15.0,
+            ];
+        }
+        table
+    })
+}
+
+// shortcut: quintic lookup for ln(cosh), max error < 1e-6; replace with exact exp/ln1p if
+// the error test or a null test fails.
+#[inline]
+fn ln_cosh(x: f64) -> f64 {
+    let a = x.abs();
+    let Some(table) = LN_COSH_TABLE.get() else {
+        return a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2;
+    };
+    if a >= 16.0 {
+        return a - std::f64::consts::LN_2;
+    }
+    let i = (a / LN_COSH_STEP) as usize;
+    let t = a - i as f64 * LN_COSH_STEP;
+    let c = &table[i];
+    c[0] + t * (c[1] + t * (c[2] + t * (c[3] + t * (c[4] + t * c[5]))))
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct Adaa {
     /// None until the first sample, so a biased shaper doesn't start with a step from 0
@@ -99,27 +156,14 @@ pub struct Adaa {
 }
 
 impl Adaa {
-    fn run(&mut self, x: f32, f: impl Fn(f64) -> f64, antiderivative: impl Fn(f64) -> f64) -> f32 {
-        let x = x as f64;
-        let x1 = self.x1.unwrap_or(x);
-        let dx = x - x1;
-        let y = if dx.abs() < 1e-6 {
-            f(0.5 * (x + x1))
-        } else {
-            (antiderivative(x) - antiderivative(x1)) / dx
-        };
-        self.x1 = Some(x);
-        y as f32
-    }
-
+    #[inline]
     pub fn tanh(&mut self, x: f32) -> f32 {
         let x = x as f64;
-        // ln(cosh(x)) written to avoid overflow for large |x|
-        let a = x.abs();
-        let f = a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2;
+        let f = ln_cosh(x);
         let x1 = self.x1.unwrap_or(x);
         let dx = x - x1;
-        let y = if dx.abs() < 1e-6 {
+        // Midpoint error is O(dx^2); at 1e-4 it stays below the table's accuracy.
+        let y = if dx.abs() < 1e-4 {
             (0.5 * (x + x1)).tanh()
         } else {
             (f - self.f1) / dx
@@ -129,19 +173,26 @@ impl Adaa {
         y as f32
     }
 
+    #[inline]
     pub fn hard_clip(&mut self, x: f32, ceiling: f32) -> f32 {
+        let x = x as f64;
+        let x1 = self.x1.unwrap_or(x);
+        let dx = x - x1;
         let c = ceiling as f64;
-        self.run(
-            x,
-            |v| v.clamp(-c, c),
-            |v| {
-                if v.abs() <= c {
-                    0.5 * v * v
-                } else {
-                    c * v.abs() - 0.5 * c * c
-                }
-            },
-        )
+        let f = |v: f64| {
+            if v.abs() <= c {
+                0.5 * v * v
+            } else {
+                c * v.abs() - 0.5 * c * c
+            }
+        };
+        let y = if dx.abs() < 1e-6 {
+            (0.5 * (x + x1)).clamp(-c, c)
+        } else {
+            (f(x) - f(x1)) / dx
+        };
+        self.x1 = Some(x);
+        y as f32
     }
 }
 
@@ -222,9 +273,13 @@ impl Granulizer {
             // Start far enough back that a fast grain never overtakes the write head
             let delay = size as f32 * rate.max(1.0) + 2.0 + self.rng.next() * spray;
             if let Some(g) = self.grains.iter_mut().find(|g| !g.active) {
+                let mut pos = self.write as f32 - delay;
+                if pos < 0.0 {
+                    pos += n as f32;
+                }
                 *g = Grain {
                     active: true,
-                    pos: (self.write as f32 - delay).rem_euclid(n as f32),
+                    pos,
                     rate,
                     age: 0,
                     len: size,
@@ -243,7 +298,10 @@ impl Granulizer {
                 };
                 wet[ch] += read_hermite(buf, g.pos) * window;
             }
-            g.pos = (g.pos + g.rate) % n as f32;
+            g.pos += g.rate;
+            if g.pos >= n as f32 {
+                g.pos -= n as f32;
+            }
             g.age += 1;
             g.active = g.age < g.len;
         }
@@ -252,7 +310,10 @@ impl Granulizer {
         let gain = 1.0 / (0.375 * (density * size as f32 / sr).max(1.0)).sqrt();
         mix_equal_power(frame, wet.map(|w| w * gain), mix);
 
-        self.write = (self.write + 1) % n;
+        self.write += 1;
+        if self.write == n {
+            self.write = 0;
+        }
     }
 }
 
@@ -309,10 +370,19 @@ impl Repeater {
             for ch in 0..2 {
                 self.buf[ch][self.write] = frame[ch];
             }
-            self.write = (self.write + 1) % n;
+            self.write += 1;
+            if self.write == n {
+                self.write = 0;
+            }
         }
         if self.active {
-            let at = |ch: usize, offset: usize| self.buf[ch][(self.start + offset) % n];
+            let at = |ch: usize, offset: usize| {
+                let mut i = self.start + offset;
+                if i >= n {
+                    i -= n;
+                }
+                self.buf[ch][i]
+            };
             let wet = if self.pos < slice {
                 // First pass is the live signal being captured
                 [at(0, self.pos), at(1, self.pos)]
@@ -344,11 +414,15 @@ struct Comb {
 }
 
 impl Comb {
+    #[inline]
     fn tick(&mut self, x: f32, feedback: f32, damp: f32) -> f32 {
         let y = self.buf[self.idx];
         self.store = y * (1.0 - damp) + self.store * damp;
         self.buf[self.idx] = x + self.store * feedback;
-        self.idx = (self.idx + 1) % self.buf.len();
+        self.idx += 1;
+        if self.idx == self.buf.len() {
+            self.idx = 0;
+        }
         y
     }
 }
@@ -359,10 +433,14 @@ struct Allpass {
 }
 
 impl Allpass {
+    #[inline]
     fn tick(&mut self, x: f32) -> f32 {
         let b = self.buf[self.idx];
         self.buf[self.idx] = x + b * 0.5;
-        self.idx = (self.idx + 1) % self.buf.len();
+        self.idx += 1;
+        if self.idx == self.buf.len() {
+            self.idx = 0;
+        }
         b - x
     }
 }
@@ -391,14 +469,25 @@ impl PitchShifter {
     fn tick(&mut self, x: f32, ratio: f32) -> f32 {
         let n = self.buf.len();
         self.buf[self.write] = x;
-        self.phase = (self.phase + (1.0 - ratio) / self.window).rem_euclid(1.0);
-        let mut y = 0.0;
-        for offset in [0.0, 0.5] {
-            let p = (self.phase + offset) % 1.0;
-            let read = (self.write as f32 - p * self.window).rem_euclid(n as f32);
-            y += read_hermite(&self.buf, read) * (PI * p).sin().powi(2);
+        self.phase += (1.0 - ratio) / self.window;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+        } else if self.phase < 0.0 {
+            self.phase += 1.0;
         }
-        self.write = (self.write + 1) % n;
+        let phase = self.phase;
+        let (s, c) = (PI * phase).sin_cos();
+        let other = if phase < 0.5 { phase + 0.5 } else { phase - 0.5 };
+        let read0 = self.write as f32 - phase * self.window;
+        let read1 = self.write as f32 - other * self.window;
+        let read0 = if read0 < 0.0 { read0 + n as f32 } else { read0 };
+        let read1 = if read1 < 0.0 { read1 + n as f32 } else { read1 };
+        let y = read_hermite(&self.buf, read0) * (s * s)
+            + read_hermite(&self.buf, read1) * (c * c);
+        self.write += 1;
+        if self.write == n {
+            self.write = 0;
+        }
         y
     }
 }
@@ -607,12 +696,17 @@ impl<const N: usize> Halfband<N> {
 
     /// Runs the two allpass branches; coefficients alternate between them.
     fn branches(&mut self, mut a: f32, mut b: f32) -> (f32, f32) {
-        for i in 0..N {
-            let v = if i % 2 == 0 { &mut a } else { &mut b };
+        for i in (0..N).step_by(2) {
             let [x1, y1] = self.state[i];
-            let y = self.coefs[i] * (*v - y1) + x1;
-            self.state[i] = [*v, y];
-            *v = y;
+            let y = self.coefs[i] * (a - y1) + x1;
+            self.state[i] = [a, y];
+            a = y;
+        }
+        for i in (1..N).step_by(2) {
+            let [x1, y1] = self.state[i];
+            let y = self.coefs[i] * (b - y1) + x1;
+            self.state[i] = [b, y];
+            b = y;
         }
         (a, b)
     }
@@ -643,12 +737,17 @@ impl QuarterBandLowpass {
         // Branch 0 sees x[n], branch 1 sees x[n-1]; each allpass runs in z^-2 at the full rate
         let (mut a, mut b) = (x, self.prev);
         self.prev = x;
-        for i in 0..8 {
-            let v = if i % 2 == 0 { &mut a } else { &mut b };
+        for i in (0..8).step_by(2) {
             let [x1, x2, y1, y2] = self.state[i];
-            let y = HALFBAND_1[i] * (*v - y2) + x2;
-            self.state[i] = [*v, x1, y, y1];
-            *v = y;
+            let y = HALFBAND_1[i] * (a - y2) + x2;
+            self.state[i] = [a, x1, y, y1];
+            a = y;
+        }
+        for i in (1..8).step_by(2) {
+            let [x1, x2, y1, y2] = self.state[i];
+            let y = HALFBAND_1[i] * (b - y2) + x2;
+            self.state[i] = [b, x1, y, y1];
+            b = y;
         }
         0.5 * (a + b)
     }
@@ -832,18 +931,27 @@ impl DelayLine {
     }
 
     /// Reads `delay` samples behind the next write position.
+    #[inline]
     pub fn read(&self, delay: f32) -> f32 {
         let n = self.buf.len() as f32;
         // The Hermite read touches two samples past the read point, so stay 2 behind the write head
-        read_hermite(
-            &self.buf,
-            (self.write as f32 - delay.clamp(2.0, n - 3.0)).rem_euclid(n),
-        )
+        let mut pos = self.write as f32 - delay.clamp(2.0, n - 3.0);
+        if pos < 0.0 {
+            pos += n;
+        }
+        if pos >= n {
+            pos -= n;
+        }
+        read_hermite(&self.buf, pos)
     }
 
+    #[inline]
     pub fn write(&mut self, x: f32) {
         self.buf[self.write] = x;
-        self.write = (self.write + 1) % self.buf.len();
+        self.write += 1;
+        if self.write == self.buf.len() {
+            self.write = 0;
+        }
     }
 }
 
@@ -884,7 +992,10 @@ impl Doubler {
         let rates = [0.31, 0.43];
         let mut voices = [0.0; 2];
         for v in 0..2 {
-            self.phase[v] = (self.phase[v] + rates[v] / sr) % 1.0;
+            self.phase[v] += rates[v] / sr;
+            if self.phase[v] >= 1.0 {
+                self.phase[v] -= 1.0;
+            }
             let ms = time * [1.0, 1.17][v] + depth * (2.0 * PI * self.phase[v]).sin();
             voices[v] = self.lines[v].read(ms * 0.001 * sr);
             self.lines[v].write(mono);
@@ -908,6 +1019,9 @@ pub struct Slap {
     lines: [DelayLine; 2],
     tone: [OnePole; 2],
     low_cut: [OnePole; 2],
+    tone_hz: f32,
+    tone_coef: f32,
+    low_cut_coef: f32,
 }
 
 impl Slap {
@@ -917,6 +1031,9 @@ impl Slap {
             lines: [DelayLine::new(len), DelayLine::new(len)],
             tone: [OnePole::default(); 2],
             low_cut: [OnePole::default(); 2],
+            tone_hz: f32::NAN,
+            tone_coef: 0.0,
+            low_cut_coef: OnePole::coef(150.0, sr),
         }
     }
 
@@ -936,7 +1053,11 @@ impl Slap {
         mix: f32,
         sr: f32,
     ) {
-        let (lp, hp) = (OnePole::coef(tone, sr), OnePole::coef(150.0, sr));
+        if tone != self.tone_hz {
+            self.tone_hz = tone;
+            self.tone_coef = OnePole::coef(tone, sr);
+        }
+        let (lp, hp) = (self.tone_coef, self.low_cut_coef);
         for ch in 0..2 {
             let echo = self.lines[ch].read(time * 0.001 * sr);
             let echo = self.low_cut[ch].highpass(self.tone[ch].lowpass(echo, lp), hp);
@@ -955,6 +1076,10 @@ pub struct GatedReverb {
     env: f32,
     hold_left: usize,
     gate: f32,
+    env_fast: f32,
+    env_slow: f32,
+    gate_open: f32,
+    gate_close: f32,
 }
 
 impl GatedReverb {
@@ -964,6 +1089,10 @@ impl GatedReverb {
             env: 0.0,
             hold_left: 0,
             gate: 0.0,
+            env_fast: time_coef(0.5, sr),
+            env_slow: time_coef(40.0, sr),
+            gate_open: time_coef(1.0, sr),
+            gate_close: time_coef(12.0, sr),
         }
     }
 
@@ -982,13 +1111,13 @@ impl GatedReverb {
         threshold: f32,
         hold: usize,
         mix: f32,
-        sr: f32,
+        _sr: f32,
     ) {
         let level = frame[0].abs().max(frame[1].abs());
         let env_coef = if level > self.env {
-            time_coef(0.5, sr)
+            self.env_fast
         } else {
-            time_coef(40.0, sr)
+            self.env_slow
         };
         self.env = level + (self.env - level) * env_coef;
         if self.env > threshold {
@@ -999,9 +1128,9 @@ impl GatedReverb {
         // Fast open, quick but click-free close: the abrupt cutoff is the effect
         let open = self.hold_left > 0;
         let gate_coef = if open {
-            time_coef(1.0, sr)
+            self.gate_open
         } else {
-            time_coef(12.0, sr)
+            self.gate_close
         };
         let target = if open { 1.0 } else { 0.0 };
         self.gate = target + (self.gate - target) * gate_coef;
@@ -1072,6 +1201,46 @@ mod tests {
             .all(|&x| aa.hard_clip(x, 0.5).abs() <= 0.5 + 1e-6));
     }
 
+    #[test]
+    fn ln_cosh_lookup_stays_within_one_micro_volt() {
+        init_ln_cosh();
+        let exact = |x: f64| {
+            let a = x.abs();
+            a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2
+        };
+        for i in -20_000..=20_000 {
+            let x = i as f64 / 1000.0;
+            let error = (ln_cosh(x) - exact(x)).abs();
+            assert!(error < 1e-8, "x={x}: {error}");
+        }
+    }
+
+    #[test]
+    fn adaa_tanh_lookup_matches_the_exact_difference() {
+        init_ln_cosh();
+        let exact = |x: f64| {
+            let a = x.abs();
+            a + (-2.0 * a).exp().ln_1p() - std::f64::consts::LN_2
+        };
+        let mut max = 0.0f64;
+        for i in 0..20_000 {
+            let x = (i as f64 / 1000.0) as f32;
+            let x = x as f64;
+            for dx in [1e-4, 2e-4, 1e-3, 1e-2] {
+                let x1 = ((x - dx) as f32) as f64;
+                let dx = x - x1;
+                let mut aa = Adaa {
+                    x1: Some(x1),
+                    f1: exact(x1),
+                };
+                let y = aa.tanh(x as f32) as f64;
+                let expected = (exact(x) - exact(x1)) / dx;
+                max = max.max((y - expected).abs());
+            }
+        }
+        assert!(max < 1e-7, "max error {max}");
+    }
+
     /// Steady-state gain of a sine in dB.
     fn sine_gain_db(hz: f32, sr: f32, mut f: impl FnMut(f32) -> f32) -> f32 {
         let w = 2.0 * PI * hz / sr;
@@ -1136,6 +1305,41 @@ mod tests {
             .map(|i| read_hermite(&buf, i as f32 + 0.5).abs())
             .fold(0.0, f32::max);
         assert!(mid > 0.59, "{mid}");
+    }
+
+    #[test]
+    fn hermite_wrap_matches_the_modulo_reference() {
+        let n = 32;
+        let buf: Vec<f32> = (0..n).map(|i| i as f32 * 0.25 - 2.0).collect();
+        let reference = |pos: f32| {
+            let i = pos.floor() as usize % n;
+            let t = pos - pos.floor();
+            let (xm, x0) = (buf[(i + n - 1) % n], buf[i]);
+            let (x1, x2) = (buf[(i + 1) % n], buf[(i + 2) % n]);
+            let c1 = 0.5 * (x1 - xm);
+            let c2 = xm - 2.5 * x0 + 2.0 * x1 - 0.5 * x2;
+            let c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1);
+            x0 + t * (c1 + t * (c2 + t * c3))
+        };
+        for k in 0..n * 10 {
+            let pos = k as f32 * 0.1;
+            assert!((read_hermite(&buf, pos) - reference(pos)).abs() < 1e-6, "{pos}");
+        }
+    }
+
+    #[test]
+    fn delay_line_read_matches_the_modulo_reference() {
+        let mut line = DelayLine::new(576);
+        for i in 0..2000 {
+            line.write((i as f32 * 0.013).sin());
+            for delay in [2.0, 10.0, 95.999, 96.0, 96.0001, 96.001, 200.0, 500.0] {
+                let n = line.buf.len() as f32;
+                let pos = (line.write as f32 - delay).rem_euclid(n);
+                let expected = read_hermite(&line.buf, pos);
+                let actual = line.read(delay);
+                assert!((actual - expected).abs() < 1e-6, "{i} {delay}: {actual} {expected}");
+            }
+        }
     }
 
     #[test]

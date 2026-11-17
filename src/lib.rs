@@ -39,6 +39,35 @@ pub struct MultiFxRack {
     tapestop: extra::TapeStop,
     shelf_eq: extra::ShelfEq,
     ramps: Ramps,
+    amp_gain: GainCache,
+    tube_gain: GainCache,
+    triode_gain: GainCache,
+    tape_gain: GainCache,
+    gated_gain: GainCache,
+}
+
+#[derive(Clone, Copy)]
+struct GainCache {
+    db: f32,
+    gain: f32,
+}
+
+impl GainCache {
+    const fn new() -> Self {
+        Self {
+            db: f32::NAN,
+            gain: 0.0,
+        }
+    }
+
+    #[inline]
+    fn get(&mut self, db: f32) -> f32 {
+        if db != self.db {
+            self.db = db;
+            self.gain = db_to_gain(db);
+        }
+        self.gain
+    }
 }
 
 /// One bypass fade per module; the color chain keeps its own.
@@ -899,6 +928,11 @@ impl Default for MultiFxRack {
             tapestop: extra::TapeStop::new(44_100.0),
             shelf_eq: extra::ShelfEq::new(44_100.0),
             ramps: Ramps::new(44_100.0),
+            amp_gain: GainCache::new(),
+            tube_gain: GainCache::new(),
+            triode_gain: GainCache::new(),
+            tape_gain: GainCache::new(),
+            gated_gain: GainCache::new(),
         }
     }
 }
@@ -2072,19 +2106,38 @@ struct Svf {
     ic2eq: f32,
 }
 
+#[derive(Clone, Copy)]
+struct SvfCoefs {
+    a1: f32,
+    a2: f32,
+    a3: f32,
+}
+
 impl Svf {
-    fn lowpass(&mut self, v0: f32, cutoff: f32, q: f32, sample_rate: f32) -> f32 {
+    #[inline]
+    fn coefs(cutoff: f32, q: f32, sample_rate: f32) -> SvfCoefs {
         let g = (PI * cutoff.min(sample_rate * 0.49) / sample_rate).tan();
         let k = 1.0 / q;
         let a1 = 1.0 / (1.0 + g * (g + k));
         let a2 = g * a1;
         let a3 = g * a2;
+        SvfCoefs { a1, a2, a3 }
+    }
+
+    #[inline]
+    fn lowpass_with(&mut self, v0: f32, c: SvfCoefs) -> f32 {
         let v3 = v0 - self.ic2eq;
-        let v1 = a1 * self.ic1eq + a2 * v3;
-        let v2 = self.ic2eq + a2 * self.ic1eq + a3 * v3;
+        let v1 = c.a1 * self.ic1eq + c.a2 * v3;
+        let v2 = self.ic2eq + c.a2 * self.ic1eq + c.a3 * v3;
         self.ic1eq = 2.0 * v1 - self.ic1eq;
         self.ic2eq = 2.0 * v2 - self.ic2eq;
         v2
+    }
+
+    #[cfg(test)]
+    fn lowpass(&mut self, v0: f32, cutoff: f32, q: f32, sample_rate: f32) -> f32 {
+        let c = Self::coefs(cutoff, q, sample_rate);
+        self.lowpass_with(v0, c)
     }
 }
 
@@ -2780,17 +2833,17 @@ impl Plugin for MultiFxRack {
             if color_on || !self.color.is_idle() {
                 let color_frame = color::ColorFrame {
                     amp_on: p.amp.on.value(),
-                    amp_gain: db_to_gain(p.amp.gain.smoothed.next()),
+                    amp_gain: self.amp_gain.get(p.amp.gain.smoothed.next()),
                     amp_level: p.amp.level.smoothed.next(),
                     amp_bass_db: p.amp.bass.smoothed.next(),
                     amp_mid_db: p.amp.mid.smoothed.next(),
                     amp_treble_db: p.amp.treble.smoothed.next(),
                     tube_on: p.tube.on.value(),
-                    tube_drive: db_to_gain(p.tube.drive.smoothed.next()),
+                    tube_drive: self.tube_gain.get(p.tube.drive.smoothed.next()),
                     tube_bias: p.tube.bias.smoothed.next(),
                     tube_mix: p.tube.mix.smoothed.next(),
                     triode_on: p.triode.on.value(),
-                    triode_drive: db_to_gain(p.triode.drive.smoothed.next()),
+                    triode_drive: self.triode_gain.get(p.triode.drive.smoothed.next()),
                     triode_bias: p.triode.bias.smoothed.next(),
                     triode_tone_hz: p.triode.tone.smoothed.next(),
                     drive_on: p.drive.on.value(),
@@ -2802,7 +2855,7 @@ impl Plugin for MultiFxRack {
                     comp_release_ms,
                     comp_makeup_db: p.comp.makeup.smoothed.next(),
                     tape_on: p.tape.on.value(),
-                    tape_drive: db_to_gain(p.tape.drive.smoothed.next()),
+                    tape_drive: self.tape_gain.get(p.tape.drive.smoothed.next()),
                     tape_squash: p.tape.squash.smoothed.next(),
                     tape_age: p.tape.age.smoothed.next(),
                     tape_mix: p.tape.mix.smoothed.next(),
@@ -2814,8 +2867,9 @@ impl Plugin for MultiFxRack {
             if filter_on > 0.0 {
                 let cutoff = p.filter.cutoff.smoothed.next();
                 let q = p.filter.resonance.smoothed.next();
+                let c = Svf::coefs(cutoff, q, sr);
                 for ch in 0..2 {
-                    let wet = self.svf[ch].lowpass(x[ch], cutoff, q, sr);
+                    let wet = self.svf[ch].lowpass_with(x[ch], c);
                     x[ch] += (wet - x[ch]) * filter_on * g.tone;
                 }
             }
@@ -2875,7 +2929,13 @@ impl Plugin for MultiFxRack {
                 let mix = p.delay.mix.smoothed.next() * delay_on * g.time;
                 // The Hermite read touches two samples past the read point, so stay 2 behind
                 let delay_samples = (delay_time / 1000.0 * sr).clamp(2.0, (delay_len - 3) as f32);
-                let read_pos = (self.write_pos as f32 - delay_samples).rem_euclid(delay_len as f32);
+                let mut read_pos = self.write_pos as f32 - delay_samples;
+                if read_pos < 0.0 {
+                    read_pos += delay_len as f32;
+                }
+                if read_pos >= delay_len as f32 {
+                    read_pos -= delay_len as f32;
+                }
                 for ch in 0..2 {
                     let buf = &mut self.delay_buf[ch];
                     let wet = fx::read_hermite(buf, read_pos);
@@ -2888,7 +2948,7 @@ impl Plugin for MultiFxRack {
                 self.gated.process(
                     &mut x,
                     gt.size.smoothed.next(),
-                    db_to_gain(gt.threshold.smoothed.next()),
+                    self.gated_gain.get(gt.threshold.smoothed.next()),
                     gate_hold,
                     gt.mix.smoothed.next() * gated_on * g.dynamics,
                     sr,
@@ -2964,7 +3024,10 @@ impl Plugin for MultiFxRack {
             for (ch, sample) in frame.iter_mut().enumerate() {
                 *sample = x[ch] * out_gain;
             }
-            self.write_pos = (self.write_pos + 1) % delay_len;
+            self.write_pos += 1;
+            if self.write_pos == delay_len {
+                self.write_pos = 0;
+            }
 
             // Skipped modules keep their old state, so drop it or re-enabling replays stale audio
             if self.ramps.filter.ended() {

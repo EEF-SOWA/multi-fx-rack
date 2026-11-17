@@ -31,10 +31,13 @@ impl Chorus {
 
     /// `depth_ms` swings the delay around the 12 ms base; `mix` 0..1.
     pub fn process(&mut self, frame: &mut Frame, rate_hz: f32, depth_ms: f32, mix: f32, sr: f32) {
-        self.phase = (self.phase + rate_hz / sr) % 1.0;
+        self.phase += rate_hz / sr;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+        }
+        let (sin, cos) = (2.0 * PI * self.phase).sin_cos();
         let mut wet = [0.0; 2];
-        for ch in 0..2 {
-            let lfo = (2.0 * PI * (self.phase + 0.25 * ch as f32)).sin();
+        for (ch, lfo) in [sin, cos].into_iter().enumerate() {
             // Keeps the read inside the buffer however deep the modulation is set
             let delay_ms = (CHORUS_BASE_MS + depth_ms * lfo).clamp(0.0, CHORUS_BUF_MS - 1.0);
             wet[ch] = self.lines[ch].read(delay_ms * 0.001 * sr);
@@ -82,13 +85,16 @@ impl Flanger {
         mix: f32,
         sr: f32,
     ) {
-        self.phase = (self.phase + rate_hz / sr) % 1.0;
+        self.phase += rate_hz / sr;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+        }
         let (lo, hi) = (FLANGER_MIN_MS.ln(), FLANGER_MAX_MS.ln());
         let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo) * depth.clamp(0.0, 1.0));
         let fb = feedback.clamp(-0.9, 0.9);
+        let (sin, cos) = (2.0 * PI * self.phase).sin_cos();
         let mut wet = [0.0; 2];
-        for ch in 0..2 {
-            let lfo = (2.0 * PI * (self.phase + 0.25 * ch as f32)).sin();
+        for (ch, lfo) in [sin, cos].into_iter().enumerate() {
             let delay_ms = (mid + half * lfo).exp();
             wet[ch] = self.lines[ch].read(delay_ms * 0.001 * sr);
             self.lines[ch].write(frame[ch] + fb * wet[ch]);
@@ -146,13 +152,16 @@ impl Phaser {
         mix: f32,
         sr: f32,
     ) {
-        self.phase = (self.phase + rate_hz / sr) % 1.0;
+        self.phase += rate_hz / sr;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+        }
         let (lo, hi) = (PHASER_LO_HZ.ln(), PHASER_HI_HZ.ln());
         let (mid, half) = (0.5 * (lo + hi), 0.5 * (hi - lo) * depth.clamp(0.0, 1.0));
         let fb = feedback.clamp(0.0, 0.9);
+        let (sin, cos) = (2.0 * PI * self.phase).sin_cos();
         let mut wet = [0.0; 2];
-        for ch in 0..2 {
-            let lfo = (2.0 * PI * (self.phase + 0.25 * ch as f32)).sin();
+        for (ch, lfo) in [sin, cos].into_iter().enumerate() {
             let f = (mid + half * lfo).exp();
             let t = (PI * f / sr).tan();
             let a = (t - 1.0) / (t + 1.0);
@@ -174,6 +183,8 @@ impl Phaser {
 pub struct Bitcrusher {
     hold: Frame,
     count: usize,
+    bits: f32,
+    levels: f32,
 }
 
 impl Bitcrusher {
@@ -181,24 +192,33 @@ impl Bitcrusher {
         Self {
             hold: [0.0; 2],
             count: 0,
+            bits: f32::NAN,
+            levels: 0.0,
         }
     }
 
     pub fn reset(&mut self) {
         self.hold = [0.0; 2];
         self.count = 0;
+        self.bits = f32::NAN;
     }
 
     /// `bits` 2..16 and `downsample` 1..32 are rounded. The aliasing from holding samples is intentional.
     pub fn process(&mut self, frame: &mut Frame, bits: f32, downsample: f32, mix: f32) {
         // 2^(bits-1) - 1 steps per side: symmetric around 0, so no DC offset at low bit depths
-        let levels = (bits.round().clamp(2.0, 16.0) - 1.0).exp2() - 1.0;
+        if bits != self.bits {
+            self.bits = bits;
+            self.levels = (bits.round().clamp(2.0, 16.0) - 1.0).exp2() - 1.0;
+        }
         let period = downsample.round().clamp(1.0, 32.0) as usize;
         if self.count == 0 {
             self.hold = frame.map(|x| x.clamp(-1.0, 1.0));
         }
-        self.count = (self.count + 1) % period;
-        let wet = self.hold.map(|x| (x * levels).round() / levels);
+        self.count += 1;
+        if self.count == period {
+            self.count = 0;
+        }
+        let wet = self.hold.map(|x| (x * self.levels).round() / self.levels);
         mix_into(frame, wet, mix);
     }
 }
@@ -234,12 +254,22 @@ impl Reverser {
     /// sin^2 windows sum to 1, so chunk boundaries never click.
     pub fn process(&mut self, frame: &mut Frame, size_ms: f32, mix: f32, sr: f32) {
         let size = (size_ms.min(REVERSER_MAX_SIZE_MS) * 0.001 * sr).max(2.0);
-        self.phase = (self.phase + 1.0 / size) % 1.0;
+        self.phase += 1.0 / size;
+        if self.phase >= 1.0 {
+            self.phase -= 1.0;
+        }
+        let (sin, cos) = (PI * self.phase).sin_cos();
+        let other = if self.phase < 0.5 {
+            self.phase + 0.5
+        } else {
+            self.phase - 0.5
+        };
+        let windows = [sin * sin, cos * cos];
+        let phases = [self.phase, other];
         let mut wet = [0.0; 2];
         for ch in 0..2 {
-            for offset in [0.0, 0.5] {
-                let p = (self.phase + offset) % 1.0;
-                wet[ch] += self.lines[ch].read(2.0 * size * p) * (PI * p).sin().powi(2);
+            for (p, window) in phases.iter().zip(windows.iter().copied()) {
+                wet[ch] += self.lines[ch].read(2.0 * size * *p) * window;
             }
             self.lines[ch].write(frame[ch]);
         }
@@ -264,6 +294,11 @@ pub struct TapeStop {
     /// Weight of the untouched input in the output. 1 means the module is fully out of the way.
     live: f32,
     max_lag: f32,
+    stop_ms: f32,
+    start_ms: f32,
+    stop_step: f32,
+    start_step: f32,
+    fade_step: f32,
 }
 
 impl TapeStop {
@@ -275,6 +310,11 @@ impl TapeStop {
             lag: 0.0,
             live: 1.0,
             max_lag: len as f32 - 4.0,
+            stop_ms: f32::NAN,
+            start_ms: f32::NAN,
+            stop_step: 0.0,
+            start_step: 0.0,
+            fade_step: 1.0 / (TAPE_STOP_LIVE_FADE_MS * 0.001 * sr).max(1.0),
         }
     }
 
@@ -303,11 +343,18 @@ impl TapeStop {
         if !engaged && self.speed == 0.0 {
             self.lag = 0.0;
         }
-        let per_sample = |ms: f32| 1.0 / (ms * 0.001 * sr).max(1.0);
+        if stop_ms != self.stop_ms {
+            self.stop_ms = stop_ms;
+            self.stop_step = 1.0 / (stop_ms * 0.001 * sr).max(1.0);
+        }
+        if start_ms != self.start_ms {
+            self.start_ms = start_ms;
+            self.start_step = 1.0 / (start_ms * 0.001 * sr).max(1.0);
+        }
         self.speed = if engaged {
-            (self.speed - per_sample(stop_ms)).max(0.0)
+            (self.speed - self.stop_step).max(0.0)
         } else {
-            (self.speed + per_sample(start_ms)).min(1.0)
+            (self.speed + self.start_step).min(1.0)
         };
         // Back to the live signal through a short crossfade once the spin-up is complete
         let target = if !engaged && self.speed >= 1.0 {
@@ -315,11 +362,10 @@ impl TapeStop {
         } else {
             0.0
         };
-        let fade = per_sample(TAPE_STOP_LIVE_FADE_MS);
         self.live = if target > self.live {
-            (self.live + fade).min(target)
+            (self.live + self.fade_step).min(target)
         } else {
-            (self.live - fade).max(target)
+            (self.live - self.fade_step).max(target)
         };
         if self.live >= 1.0 {
             self.lag = 0.0;
@@ -347,6 +393,7 @@ pub struct ShelfEq {
     high: [Biquad; 2],
     settings: [f32; 4],
     wait: u32,
+    used: bool,
 }
 
 impl ShelfEq {
@@ -358,6 +405,7 @@ impl ShelfEq {
             // NaN never compares equal, so the first frame always sets the coefficients
             settings: [f32::NAN; 4],
             wait: 0,
+            used: false,
         }
     }
 
@@ -366,6 +414,7 @@ impl ShelfEq {
             .iter_mut()
             .chain(&mut self.high)
             .for_each(Biquad::reset);
+        self.used = false;
     }
 
     /// Gains in dB, corners in Hz. At 0 dB a shelf's coefficients cancel exactly, so a flat
@@ -378,6 +427,10 @@ impl ShelfEq {
         high_db: f32,
         high_hz: f32,
     ) {
+        if low_db == 0.0 && high_db == 0.0 && !self.used {
+            return;
+        }
+        self.used |= low_db != 0.0 || high_db != 0.0;
         let settings = [low_db, low_hz, high_db, high_hz];
         if self.wait == 0 && settings != self.settings {
             for ch in 0..2 {
