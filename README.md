@@ -1,5 +1,7 @@
 # Multi FX Rack
 
+**English** | [한국어](README.ko.md)
+
 A 23-slot stereo multi-effect in a handheld-console shell, by EON Audio. Every
 module sits on one screen in a fixed serial chain: switch on the ones you want,
 or roll the dice and see what comes out. Written in Rust with
