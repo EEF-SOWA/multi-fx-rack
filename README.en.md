@@ -175,7 +175,5 @@ The code in this repository is licensed under the ISC License; see
 - **Knob labels and tooltips** use the fonts that egui bundles (Hack,
   Ubuntu Light and two emoji fonts), under the licenses shipped with
   [`epaint_default_fonts`](https://crates.io/crates/epaint_default_fonts).
-- `.claude/skills/plugindev` is MIT, from
-  [Hornfisk/plugindev-plugin](https://github.com/Hornfisk/plugindev-plugin).
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.

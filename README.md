@@ -151,6 +151,5 @@ pluginval --strictness-level 10 --validate "target/bundled/Pocket23.vst3"
 - **VST3 빌드**: nih-plug의 VST3 바인딩은 GPLv3이므로, VST3 빌드를 배포할 경우 GPLv3 조건을 준수해야 합니다.
 - **Silkscreen** (`assets/Silkscreen-Regular.ttf`): SIL Open Font License 1.1 ([`assets/Silkscreen-OFL.txt`](assets/Silkscreen-OFL.txt) 참고). 출처: [google/fonts](https://github.com/google/fonts/tree/main/ofl/silkscreen).
 - **노브 라벨 및 툴팁**은 egui에 번들된 폰트(Hack, Ubuntu Light 및 이모지 폰트 2종)를 사용하며, [`epaint_default_fonts`](https://crates.io/crates/epaint_default_fonts)에 포함된 라이선스를 따릅니다.
-- `.claude/skills/plugindev`는 [Hornfisk/plugindev-plugin](https://github.com/Hornfisk/plugindev-plugin)에서 가져온 MIT 라이선스입니다.
 
 VST는 Steinberg Media Technologies GmbH의 등록 상표입니다.
