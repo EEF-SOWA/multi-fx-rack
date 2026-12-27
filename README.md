@@ -1,43 +1,119 @@
 # Multi FX Rack
 
-nih-plug (Rust) 23-slot multi-effect: Amp → Tube → Dual Triode → Drive → Comp → Tape → Clipper → Filter →
-Granulizer → Beat Repeat → Reverser → Doubler → Slap → Delay → Gated Reverb → Shimmer → Chorus → Flanger → Phaser →
-Bitcrusher → Widener → Tape Stop → Output.
-CLAP / VST3 / standalone, GBA-style egui GUI.
+A 23-slot stereo multi-effect in a handheld-console shell, by EON Audio. Every
+module sits on one screen in a fixed serial chain: switch on the ones you want,
+or roll the dice and see what comes out. Written in Rust with
+[nih-plug](https://github.com/robbert-vdh/nih-plug) and egui, for VST3, CLAP
+and standalone.
 
-## Build
+![Multi FX Rack: 22 effect modules in a grid, seven switched on, with the Output and Random cards at the bottom](docs/multi-fx-rack-ui.png)
 
-```bash
-cargo xtask bundle multi_fx_rack --release   # target/bundled/*.clap, *.vst3, *.app
+*Rendered by the plug-in's own UI code with seven modules switched on at their
+default settings.*
+
+## Effects
+
+The signal runs through the slots in number order. The order is fixed.
+
+| Group | Modules (slot) |
+| --- | --- |
+| **Tone** | Amp (01), Filter (08), Widener (21) |
+| **Sat** | Tube (02), Dual Triode (03), Drive (04), Tape (06), Clipper (07), Bitcrush (20) |
+| **Dyn** | Comp (05), Beat Repeat (10), Gated Verb (15), Tape Stop (22) |
+| **Time** | Granulizer (09), Reverser (11), Doubler (12), Slap (13), Delay (14), Shimmer (16), Chorus (17), Flanger (18), Phaser (19) |
+| **Out** | Output (23): level, group mix and shelf EQ |
+
+[EFFECT_TYPES.md](EFFECT_TYPES.md) (in Korean) describes each effect type and
+marks the ones in this rack.
+
+## Controls
+
+A new instance has every module bypassed. With all modules off and Output and
+the shelf EQ at 0 dB, audio passes through bit for bit.
+
+| Action | Result |
+| --- | --- |
+| Click a card | Turns the module on or off |
+| Click a number in the bottom rail | Same, without moving to the card |
+| Drag across the rail | Gives every number you cross the state the first one got |
+| Drag a knob up or down | Changes the value |
+| Double-click a knob | Resets it to its default |
+| Hover over a bypassed card | Shows its values |
+| Click the RANDOM card, or **A** | Rolls new settings |
+| **B** | Undoes the last roll, up to 16 back |
+
+### Output
+
+- **Output**: final level, −30 to +12 dB.
+- **Group mix**: Tone, Sat, Dyn and Time scale the effect of every switched-on
+  module in that color group. 100% leaves them as set, 0% takes them out. Tape
+  Stop is not affected, since it stops playback instead of mixing in an effect.
+- **Shelf EQ**: Low / LoHz (±12 dB at 40–400 Hz) and High / HiHz (±12 dB at
+  2–16 kHz).
+
+### Random
+
+- **Amount**: how far each knob moves toward its random value.
+- **Range**: how much of each knob's span random values can land in, centered on
+  its middle.
+- **Chance**: how many knobs change at all.
+- **Mods**: the chance that each module's on/off state flips, 0% by default.
+
+A roll never changes the level trims (Output, Amp Level, Comp Makeup, Drive),
+the group mix, the shelf EQ or the Tape Stop switch.
+
+## Build and test
+
+Needs a [Rust toolchain](https://rustup.rs).
+
+```sh
+cargo xtask bundle multi_fx_rack --release   # target/bundled/
 cargo test
+cargo clippy --lib --tests
 ```
 
-## Preview the GUI without a DAW
+On Linux, nih-plug also needs development packages for X11, XCB, OpenGL, ALSA
+and JACK.
 
-```bash
+To open the rack without a DAW:
+
+```sh
 cargo build --release && ./target/release/multi_fx_rack --backend dummy
 ```
 
-The OUTPUT card has a macro dry/wet knob per card color group: **Tone**, **Sat**, **Dyn** and **Time** scale the effect of every switched-on module in that group (100% leaves them as set, 0% takes them out). Tape Stop is not affected, since it stops playback rather than mixing in an effect. Next to those, a shelf EQ on the rack's output: **Low**/**LoHz** (low shelf, ±12 dB at 40–400 Hz) and **High**/**HiHz** (high shelf, ±12 dB at 2–16 kHz). At 0 dB it passes the signal through bit for bit. RANDOM leaves the group and EQ knobs alone.
+The UI tests run the real editor code without a window. They fail if any text is
+cut off, overlapping or painted over. To redraw the screenshot above after a UI
+change:
 
-The **RANDOM** card at the end of the last row rolls new settings when you click it (anywhere but its knobs). It never touches the level trims (`out`, `amp_level`, `comp_makeup`, `drive`). Its knobs: **Amount** (how far each knob moves toward its random value; 100% is a fresh setting), **Range** (how much of each knob's span random values can land in, centred on its middle), **Chance** (how many knobs change at all) and **Mods** (the chance each module's on/off state flips; 0% by default, and Tape Stop is never flipped).
-
-Click a number in the rail under the cards to turn that module on or off; drag across the numbers to give each the same state the first one got.
-
-## Validate
-
-```bash
-cargo install --locked --git https://github.com/free-audio/clap-validator.git   # once
-clap-validator validate --only-failed "target/bundled/Multi FX Rack.clap"
+```sh
+UPDATE_SCREENSHOT=1 cargo test --lib ui_snapshot
 ```
 
-Expected: 34 passed, 0 failed. The build pins a fork of nih-plug at `de421011` plus the unmerged
-CLAP state fixes from robbert-vdh/nih-plug#286; see `Cargo.toml`.
+## Validation
+
+| Check | Status |
+| --- | --- |
+| `cargo test` | 72 passed on macOS arm64 and Linux x86_64 |
+| `cargo clippy --lib --tests` | No errors; pre-existing style warnings remain |
+| Release bundle | Built on macOS arm64 (`VST3`, `CLAP`, standalone) |
+| `pluginval --strictness-level 10` (VST3) | Passed on macOS arm64 |
+| `clap-validator` (CLAP) | 34 passed, 0 failed, 10 skipped on macOS arm64 |
+| Loading in a DAW, listening | Not yet checked on this version |
+
+To validate a bundle:
+
+```sh
+clap-validator validate --only-failed "target/bundled/Multi FX Rack.clap"
+pluginval --strictness-level 10 --validate "target/bundled/Multi FX Rack.vst3"
+```
+
+The build pins a fork of nih-plug: revision `de421011` plus the CLAP state fixes
+from [nih-plug#286](https://github.com/robbert-vdh/nih-plug/pull/286). See
+`Cargo.toml`.
 
 ## DSP notes
 
 - Amp through Clipper run as one block at 4x (2x at 88.2/96 kHz, 1x above) with first-order ADAA on top. The filters are minimum-phase polyphase IIR halfbands, so there is no latency to report, but the block adds about 4 samples of group delay at 44.1/48 kHz while any of those modules is on.
-- With every module off, the host's samples pass through bit-exact.
 - The Clipper clips 3 dB under its ceiling and clamps at the ceiling after downsampling. Without the margin the downsampler overshoots by up to +3 dB on dense material; with a clamp alone it loses the oversampling's alias rejection.
 - Every module bypass crossfades over 10 ms, then its state is cleared so re-enabling never replays old audio. Beat Repeat loops crossfade over 4 ms (sin/cos).
 - Host samples are checked once on input: a NaN or Inf becomes silence instead of sticking in every filter and delay line.
@@ -45,7 +121,7 @@ CLAP state fixes from robbert-vdh/nih-plug#286; see `Cargo.toml`.
 - Parameter smoothers only advance for modules that are on or fading out; stepping all of them every sample cost about 0.6% of a core with everything bypassed.
 - Shimmer's pitch-shifted feedback is scaled by `1 - comb feedback`, so the loop gain stays under one at every Decay and the tail always dies away. Unscaled, the loop grew until its tanh caught it and droned forever.
 - The compressor's detector holds each peak for 12 ms, so the gain no longer rides bass waveforms (THD at 50 Hz with the default times went from 0.75% to unmeasurable). It also reacts to peaks rather than the instantaneous level, so noisy material is compressed a few dB harder than before at the same threshold.
-- Chorus and Granulizer mix wet and dry with equal-power gains, and grains are normalized for their Hann window; Amp output is divided by sqrt(gain) like the other drive stages. Switching these on at their defaults now changes the level by under 2 dB at -18 dBFS.
+- Chorus and Granulizer mix wet and dry with equal-power gains, and grains are normalized for their Hann window; Amp output is divided by sqrt(gain) like the other drive stages. Switching these on at their defaults changes the level by under 2 dB at -18 dBFS.
 - Delay lines use 4-point Hermite interpolation. Delay time is smoothed (tape-style glide, no clicks).
 - Delay/Shimmer on → `ProcessStatus::KeepAlive` so tails aren't cut when input stops.
 - Chorus: 12 ms base delay, 2 voices with LFOs 90° apart.
@@ -58,7 +134,18 @@ CLAP state fixes from robbert-vdh/nih-plug#286; see `Cargo.toml`.
 
 ## License
 
-ISC for this code. nih-plug's VST3 bindings are GPLv3, so distributed VST3 builds must comply
-with GPLv3. `.claude/skills/plugindev` is MIT, from https://github.com/Hornfisk/plugindev-plugin.
-The screen font, `assets/Silkscreen-Regular.ttf`, is under the SIL Open Font License 1.1
-(`assets/Silkscreen-OFL.txt`), from https://github.com/google/fonts/tree/main/ofl/silkscreen.
+The code in this repository is under the ISC license, as declared in
+`Cargo.toml`.
+
+- **VST3 builds**: nih-plug's VST3 bindings are GPLv3, so any VST3 build you
+  distribute must comply with the GPLv3.
+- **Silkscreen** (`assets/Silkscreen-Regular.ttf`): SIL Open Font License 1.1,
+  see [`assets/Silkscreen-OFL.txt`](assets/Silkscreen-OFL.txt). Source:
+  [google/fonts](https://github.com/google/fonts/tree/main/ofl/silkscreen).
+- **Knob labels and tooltips** use the fonts that egui bundles (Hack,
+  Ubuntu Light and two emoji fonts), under the licenses shipped with
+  [`epaint_default_fonts`](https://crates.io/crates/epaint_default_fonts).
+- `.claude/skills/plugindev` is MIT, from
+  [Hornfisk/plugindev-plugin](https://github.com/Hornfisk/plugindev-plugin).
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.

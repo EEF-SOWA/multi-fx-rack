@@ -16,6 +16,10 @@ crate-type = ["cdylib", "lib"]
 nih_plug = { git = "https://github.com/eefsowa-source/nih-plug.git", rev = "533026f5a12dd67b8d860a24f87cb4db506a468d", features = ["assert_process_allocs", "standalone"] }
 nih_plug_egui = { git = "https://github.com/eefsowa-source/nih-plug.git", rev = "533026f5a12dd67b8d860a24f87cb4db506a468d" }
 
+[dev-dependencies]
+# Writes the README screenshot in src/ui_snapshot.rs
+png = "0.18"
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

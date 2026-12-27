@@ -7,6 +7,8 @@ use std::sync::Arc;
 mod color;
 mod extra;
 mod fx;
+#[cfg(test)]
+mod ui_snapshot;
 
 const MAX_DELAY_SECONDS: f32 = 2.0;
 /// History length for the granulizer and beat repeater (covers 1/4 note down to 30 BPM).
@@ -1063,34 +1065,43 @@ const ROWS: usize = 5;
 /// RANDOM sits right of OUTPUT's two-column span, outside the signal chain
 const RANDOM_COL: usize = COLS - 1;
 
-// Layout tokens (canvas 1436x700, lcd content 1192x600)
-const CARD_W: f32 = 232.0;
+// Layout tokens, on a 4px grid. The canvas stays 1436x700: its size is saved in sessions, so a
+// different size would open old projects in a window that no longer fits.
+const BEZEL_X: f32 = 86.0;
+const BEZEL_Y: f32 = 12.0;
+const LCD_X: f32 = 94.0;
+const LCD_TOP: f32 = 34.0;
+const LCD_BOTTOM: f32 = 42.0;
+const CARD_W: f32 = 240.0;
 const CARD_H: f32 = 100.0;
+/// The OUTPUT row is taller, for the rack's one large knob
+const LAST_ROW_H: f32 = 112.0;
 const CARD_GAP: f32 = 8.0;
 const HEADER_H: f32 = 16.0;
 const HEADER_GAP: f32 = 8.0;
-const RAIL_H: f32 = 16.0;
+const RAIL_H: f32 = 32.0;
 const RAIL_GAP: f32 = 8.0;
 const CARD_BORDER: f32 = 2.0;
 const CARD_MARGIN: f32 = 6.0;
-const RADIUS_CARD: u8 = 2;
+const RADIUS_CARD: u8 = 4;
 const BADGE_STRIP_H: f32 = 2.0;
 const CARD_HEADER_H: f32 = 16.0;
 const KNOB_CELL_H: f32 = 64.0;
-const KNOB_CELL_W: f32 = 40.0;
-const KNOB_GAP: f32 = 4.0;
+const KNOB_CELL_W: f32 = 44.0;
 const KNOB_FACE: f32 = 36.0;
 const KNOB_BODY_SZ: f32 = 16.0;
 const PIP_RADIUS: f32 = 12.0;
 const PIP_SIZE: f32 = 3.0;
-const BADGE_W: f32 = 24.0;
-const BADGE_H: f32 = 14.0;
-const LAMP_RADIUS: f32 = 5.0;
-/// Silkscreen is drawn on an 8 px grid, so text sizes are multiples of 8 to stay sharp.
-const TEXT_SMALL: f32 = 8.0;
+const BADGE_W: f32 = 28.0;
+const PILL_W: f32 = 32.0;
+/// Silkscreen is drawn on an 8 px grid, so its sizes are multiples of 8 to stay sharp. 8 px is
+/// for engraving on the shell only.
+const TEXT_ENGRAVED: f32 = 8.0;
 const TEXT_TITLE: f32 = 16.0;
+/// Knob labels, values and captions
+const TEXT_LABEL: f32 = 10.5;
 
-/// The screen's pixel font, put first in the monospace family that all rack text uses. Tooltips
+/// The screen's pixel font, put first in the monospace family that titles and numbers use. Tooltips
 /// keep egui's proportional font. Silkscreen has capitals only, so labels render in caps.
 fn rack_fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
@@ -1100,6 +1111,11 @@ fn rack_fonts() -> egui::FontDefinitions {
             "../assets/Silkscreen-Regular.ttf"
         ))),
     );
+    // Silkscreen is too wide for a knob cell at a readable size, so labels use egui's bundled Hack
+    fonts.families.insert(
+        egui::FontFamily::Name("label".into()),
+        fonts.families[&egui::FontFamily::Monospace].clone(),
+    );
     fonts
         .families
         .entry(egui::FontFamily::Monospace)
@@ -1108,22 +1124,36 @@ fn rack_fonts() -> egui::FontDefinitions {
     fonts
 }
 
-/// Set by `card` before it draws its knobs: whether their labels and values are shown.
+fn label_font() -> egui::FontId {
+    egui::FontId::new(TEXT_LABEL, egui::FontFamily::Name("label".into()))
+}
+
+/// Set by `card` before it draws its knobs: whether their values are shown.
 const REVEAL_ID: &str = "fxrack_reveal";
 const RAIL_SLOT_GAP: f32 = 4.0;
-const RAIL_SLOT_W: f32 = 48.0;
+const RAIL_SLOT_W: f32 =
+    (COLS as f32 * (CARD_W + CARD_GAP) - CARD_GAP + RAIL_SLOT_GAP) / CHAIN.len() as f32
+        - RAIL_SLOT_GAP;
+
+fn row_height(row: usize) -> f32 {
+    if row == ROWS - 1 {
+        LAST_ROW_H
+    } else {
+        CARD_H
+    }
+}
 
 /// Centers of the shell's B and A buttons, shared by drawing and click handling.
 fn shell_buttons(bounds: egui::Rect) -> (egui::Pos2, egui::Pos2) {
     let shell_rect = bounds.shrink2(egui::vec2(8.0_f32, 8.0_f32));
     (
         egui::pos2(
-            shell_rect.right() - 86.0_f32,
-            shell_rect.center().y + 10.0_f32,
+            shell_rect.right() - 54.0_f32,
+            shell_rect.center().y + 24.0_f32,
         ),
         egui::pos2(
-            shell_rect.right() - 48.0_f32,
-            shell_rect.center().y - 22.0_f32,
+            shell_rect.right() - 26.0_f32,
+            shell_rect.center().y - 24.0_f32,
         ),
     )
 }
@@ -1175,7 +1205,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
 
     // Decorative D-Pad (Left side)
     let dpad_center = egui::pos2(
-        shell_rect.left() + 68.0_f32,
+        shell_rect.left() + 39.0_f32,
         shell_rect.center().y - 8.0_f32,
     );
     let h_arm = egui::Rect::from_center_size(dpad_center, egui::vec2(50.0_f32, 18.0_f32));
@@ -1234,15 +1264,15 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
     let (b_center, a_center) = shell_buttons(bounds);
     let press = |down: bool| {
         if down {
-            (egui::vec2(0.0_f32, 2.0_f32), 10.5_f32)
+            (egui::vec2(0.0_f32, 2.0_f32), 14.0_f32)
         } else {
-            (egui::Vec2::ZERO, 12.0_f32)
+            (egui::Vec2::ZERO, 16.0_f32)
         }
     };
     let ((b_off, b_r), (a_off, a_r)) = (press(pressed[0]), press(pressed[1]));
 
-    painter.circle_filled(b_center, 15.0_f32, SHELL_DARK);
-    painter.circle_filled(a_center, 15.0_f32, SHELL_DARK);
+    painter.circle_filled(b_center, 19.0_f32, SHELL_DARK);
+    painter.circle_filled(a_center, 19.0_f32, SHELL_DARK);
 
     painter.circle_filled(b_center + b_off, b_r, BTN_FACE_B);
     painter.circle_stroke(
@@ -1251,11 +1281,18 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         egui::Stroke::new(2.0_f32, BTN_STROKE),
     );
     painter.text(
-        b_center + egui::vec2(0.0_f32, 20.0_f32),
+        b_center + b_off,
         egui::Align2::CENTER_CENTER,
         "B",
-        egui::FontId::monospace(TEXT_SMALL),
-        TEXT_2,
+        egui::FontId::monospace(TEXT_TITLE),
+        TEXT_1,
+    );
+    painter.text(
+        b_center + egui::vec2(0.0_f32, 28.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "Undo",
+        label_font(),
+        TEXT_1,
     );
 
     painter.circle_filled(a_center + a_off, a_r, BTN_FACE_A);
@@ -1265,16 +1302,23 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         egui::Stroke::new(2.0_f32, BTN_STROKE),
     );
     painter.text(
-        a_center + egui::vec2(0.0_f32, 20.0_f32),
+        a_center + a_off,
         egui::Align2::CENTER_CENTER,
         "A",
-        egui::FontId::monospace(TEXT_SMALL),
-        TEXT_2,
+        egui::FontId::monospace(TEXT_TITLE),
+        TEXT_1,
+    );
+    painter.text(
+        a_center + egui::vec2(0.0_f32, -28.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "Roll",
+        label_font(),
+        TEXT_1,
     );
 
     // Speaker grille holes
     let speaker_origin = egui::pos2(
-        shell_rect.right() - 78.0_f32,
+        shell_rect.right() - 58.0_f32,
         shell_rect.bottom() - 65.0_f32,
     );
     for row in 0..3 {
@@ -1286,11 +1330,11 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
 
     // SELECT / START decorative pill buttons
     let select_rect = egui::Rect::from_center_size(
-        egui::pos2(shell_rect.left() + 70.0_f32, shell_rect.bottom() - 60.0_f32),
+        egui::pos2(shell_rect.left() + 39.0_f32, shell_rect.bottom() - 60.0_f32),
         egui::vec2(22.0_f32, 8.0_f32),
     );
     let start_rect = egui::Rect::from_center_size(
-        egui::pos2(shell_rect.left() + 70.0_f32, shell_rect.bottom() - 36.0_f32),
+        egui::pos2(shell_rect.left() + 39.0_f32, shell_rect.bottom() - 36.0_f32),
         egui::vec2(22.0_f32, 8.0_f32),
     );
     painter.rect_filled(select_rect, 4_u8, BTN_DARK);
@@ -1304,7 +1348,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         select_rect.center() + egui::vec2(0.0_f32, -10.0_f32),
         egui::Align2::CENTER_CENTER,
         "SELECT",
-        egui::FontId::monospace(TEXT_SMALL),
+        egui::FontId::monospace(TEXT_ENGRAVED),
         TEXT_2,
     );
 
@@ -1319,7 +1363,7 @@ fn draw_gba_shell(painter: &egui::Painter, bounds: egui::Rect, pressed: [bool; 2
         start_rect.center() + egui::vec2(0.0_f32, -10.0_f32),
         egui::Align2::CENTER_CENTER,
         "START",
-        egui::FontId::monospace(TEXT_SMALL),
+        egui::FontId::monospace(TEXT_ENGRAVED),
         TEXT_2,
     );
 }
@@ -1335,7 +1379,7 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
     );
 
     // Power LED
-    let led_pos = egui::pos2(bezel_rect.left() + 26.0_f32, bezel_rect.top() + 15.0_f32);
+    let led_pos = egui::pos2(bezel_rect.left() + 26.0_f32, bezel_rect.top() + 11.0_f32);
     painter.circle_filled(led_pos, 5.0_f32, LCD_WELL);
     painter.circle_filled(led_pos, 3.5_f32, POWER_LED_ON);
     painter.circle_filled(
@@ -1347,12 +1391,12 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
         led_pos + egui::vec2(10.0_f32, 0.0_f32),
         egui::Align2::LEFT_CENTER,
         "POWER",
-        egui::FontId::monospace(TEXT_SMALL),
+        egui::FontId::monospace(TEXT_ENGRAVED),
         TEXT_3,
     );
 
     // Wordmark below the screen: MULTI FX ADVANCE
-    let wordmark_y = bezel_rect.bottom() - 14.0_f32;
+    let wordmark_y = bezel_rect.bottom() - 15.0_f32;
     painter.text(
         // The two words meet at the bezel's center, whatever their widths
         egui::pos2(bezel_rect.center().x - 5.0_f32, wordmark_y),
@@ -1370,8 +1414,9 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
     );
 }
 
-/// One rack module: fixed 232x112 card with a 2px group strip, index badge,
-/// on/off lamp and exactly five 40px knob slots.
+/// One rack module: a card with a 2px group strip, index badge, on/bypass pill and room for five
+/// knob slots.
+#[allow(clippy::too_many_arguments)]
 fn card(
     ui: &mut egui::Ui,
     rect: egui::Rect,
@@ -1417,43 +1462,44 @@ fn card(
 
     let content = rect.shrink(CARD_BORDER + CARD_MARGIN);
     let header = egui::Rect::from_min_size(
-        egui::pos2(content.left(), content.top() + 2.0_f32),
+        content.min,
         egui::vec2(content.width(), CARD_HEADER_H),
     );
     let knob_row = egui::Rect::from_min_size(
-        egui::pos2(content.left(), header.bottom() + 6.0_f32),
-        // Down to the card's inner edge, so the larger OUTPUT knob's value text isn't clipped
+        egui::pos2(content.left(), header.bottom() + 4.0_f32),
         egui::vec2(
             content.width(),
-            content.bottom() - header.bottom() - 6.0_f32,
+            content.bottom() - header.bottom() - 4.0_f32,
         ),
     );
 
     let badge_rect = egui::Rect::from_min_size(
-        egui::pos2(header.left(), header.top() + 1.0_f32),
-        egui::vec2(BADGE_W, BADGE_H),
+        header.min,
+        // RND is a letter longer than the chain's numbers
+        egui::vec2(if index < CHAIN.len() { BADGE_W } else { 44.0 }, CARD_HEADER_H),
     );
-    // Where the on/off lamp sits
+    // Where the on/bypass pill sits
     let toggle_rect = egui::Rect::from_center_size(
-        egui::pos2(header.right() - CARD_HEADER_H * 0.5, header.center().y),
-        egui::vec2(CARD_HEADER_H, CARD_HEADER_H),
+        egui::pos2(header.right() - PILL_W * 0.5, header.center().y),
+        egui::vec2(PILL_W, CARD_HEADER_H),
     );
 
-
-    let enabled = on.map_or(true, |param| param.value());
+    let enabled = on.is_none_or(|param| param.value());
 
     let painter = card_ui.painter().with_clip_rect(rect);
-    // An enabled card lights up in its group color; a bypassed one stays dark
+    // An enabled card is tinted with its group color; a bypassed one stays dark. The full color is
+    // left to the badge, pill and pips, so many lit cards don't drown each other out
     let (fill, border) = if enabled {
         // OUTPUT and RANDOM are always available, so they stay quiet and leave the glow to the
         // modules that are actually switched on
         let base = if index == OUTPUT_INDEX || index == CHAIN.len() {
-            0.08
+            0.04
         } else {
-            0.2
+            0.12
         };
-        let glow = if hovered || focused { base + 0.1 } else { base };
-        (CARD_ON.lerp_to_gamma(group.color(), glow), group.color())
+        let glow = if hovered || focused { base + 0.06 } else { base };
+        let border = if hovered { group.color() } else { group.dim() };
+        (CARD_ON.lerp_to_gamma(group.color(), glow), border)
     } else if hovered || focused {
         (CARD_OFF, BORDER_HOVER)
     } else {
@@ -1474,8 +1520,8 @@ fn card(
             .id_salt("knobs"),
     );
     knobs_ui.set_clip_rect(knob_row.intersect(card_ui.clip_rect()));
-    // Labels and values stay hidden on a bypassed card until the pointer is over it, so the
-    // default all-off rack reads as a clean field of knobs instead of 170 lines of small text
+    // Values stay hidden on a bypassed card until the pointer is over it, so the default all-off
+    // rack reads as a field of labeled knobs instead of 170 lines of small text
     let reveal = enabled || card_ui.rect_contains_pointer(rect) || focused;
     knobs_ui.memory_mut(|m| m.data.insert_temp(egui::Id::new(REVEAL_ID), reveal));
     let active = add_knobs(&mut knobs_ui, enabled);
@@ -1524,12 +1570,12 @@ fn card(
         } else {
             "RND".to_owned()
         },
-        egui::FontId::monospace(TEXT_SMALL),
+        egui::FontId::monospace(TEXT_TITLE),
         if badge_on { ON_INK } else { TEXT_3 },
     );
 
     // Title
-    let title_pos = egui::pos2(badge_rect.right() + 6.0_f32, header.center().y);
+    let title_pos = egui::pos2(badge_rect.right() + 8.0_f32, header.center().y);
     let title_clip = egui::Rect::from_min_max(
         egui::pos2(title_pos.x, header.top()),
         egui::pos2(toggle_rect.left() - 4.0_f32, header.bottom()),
@@ -1542,15 +1588,26 @@ fn card(
         if enabled { TEXT_1 } else { TEXT_2 },
     );
 
-    // On/off lamp: lit in the group color when on, dark when bypassed. OUTPUT has no bypass
+    // On/bypass pill: filled in the group color when on, hollow when bypassed. OUTPUT has no bypass
     if on.is_some() {
-        let c = toggle_rect.center();
         if enabled {
-            painter.circle_filled(c, LAMP_RADIUS, group.color());
+            painter.rect_filled(toggle_rect, RADIUS_CARD, group.color());
         } else {
-            painter.circle_filled(c, LAMP_RADIUS, LCD_WELL);
-            painter.circle_stroke(c, LAMP_RADIUS, egui::Stroke::new(1.0_f32, BORDER_OFF));
+            painter.rect_filled(toggle_rect, RADIUS_CARD, LCD_WELL);
+            painter.rect_stroke(
+                toggle_rect,
+                RADIUS_CARD,
+                egui::Stroke::new(1.0_f32, if hovered { TEXT_2 } else { LCD_BORDER }),
+                egui::StrokeKind::Inside,
+            );
         }
+        painter.text(
+            toggle_rect.center(),
+            egui::Align2::CENTER_CENTER,
+            if enabled { "ON" } else { "BYP" },
+            label_font(),
+            if enabled { ON_INK } else { TEXT_3 },
+        );
     }
 
     if focused {
@@ -1558,12 +1615,6 @@ fn card(
             rect,
             RADIUS_CARD,
             egui::Stroke::new(2.0_f32, FOCUS),
-            egui::StrokeKind::Inside,
-        );
-        painter.rect_stroke(
-            rect.shrink(2.0_f32),
-            RADIUS_CARD,
-            egui::Stroke::new(1.0_f32, group.color()),
             egui::StrokeKind::Inside,
         );
     }
@@ -1581,14 +1632,14 @@ fn knob_at<P: Param>(
 ) -> bool {
     let base = ui.max_rect().min;
     let cell = egui::Rect::from_min_size(
-        base + egui::vec2(slot as f32 * (KNOB_CELL_W + KNOB_GAP), 0.0_f32),
+        base + egui::vec2(slot as f32 * KNOB_CELL_W, 0.0_f32),
         egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
     );
     knob_in(ui, cell, slot, 1.0, param, setter, group, enabled)
 }
 
-/// The OUTPUT knob is drawn larger; 1.3x is as big as the card's knob row fits with its labels.
-const OUTPUT_KNOB_SCALE: f32 = 1.3;
+/// The OUTPUT knob is the rack's one hero control, with its value in title size.
+const OUTPUT_KNOB_SCALE: f32 = 1.5;
 
 #[allow(clippy::too_many_arguments)]
 fn knob_in<P: Param>(
@@ -1611,24 +1662,17 @@ fn knob_in<P: Param>(
     knob(&mut cell_ui, param, setter, group, enabled, scale)
 }
 
-/// Display names for knob labels that are too wide for a 40px slot at 10px mono.
+/// Display names for knob labels that are too wide for a 44px slot.
 fn label_display(name: &str) -> &str {
     match name {
         "Threshold" => "Thresh",
         "Resonance" => "Reso",
         "Feedback" => "Fdbk",
-        "Release" => "Rel",
-        "Density" => "Dens",
-        "Shimmer" => "Shim",
-        "Ceiling" => "Ceil",
-        "Makeup" => "Mkup",
-        "Treble" => "Treb",
-        "Cutoff" => "Cut",
         other => other,
     }
 }
 
-/// Letter spacing needed to keep a 10px mono label inside the 40px cell.
+/// Letter spacing needed to keep a label inside its knob cell.
 fn label_spacing_for(width: f32, text: &str) -> f32 {
     let n = text.chars().count();
     if width <= KNOB_CELL_W || n < 2 {
@@ -1641,18 +1685,18 @@ fn label_spacing_for(width: f32, text: &str) -> f32 {
 fn label_spacing(painter: &egui::Painter, text: &str) -> f32 {
     let galley = painter.layout_no_wrap(
         text.to_owned(),
-        egui::FontId::monospace(TEXT_SMALL),
+        label_font(),
         TEXT_2,
     );
     label_spacing_for(galley.size().x, text)
 }
 
-/// Center-aligned monospace text via LayoutJob (supports letter spacing for overflow).
+/// Center-aligned text via LayoutJob (supports letter spacing for overflow).
 fn draw_text(
     painter: &egui::Painter,
     center: egui::Pos2,
     text: &str,
-    size: f32,
+    font_id: egui::FontId,
     color: Color32,
     spacing: f32,
 ) {
@@ -1664,7 +1708,7 @@ fn draw_text(
         text,
         0.0_f32,
         egui::TextFormat {
-            font_id: egui::FontId::monospace(size),
+            font_id,
             color,
             extra_letter_spacing: spacing,
             ..Default::default()
@@ -1675,7 +1719,7 @@ fn draw_text(
     painter.galley(pos, galley, color);
 }
 
-/// Value text for a 40px cell: drop spaces and tighten letter spacing when it runs long.
+/// Value text for a 44px cell: drop spaces and tighten letter spacing when it runs long.
 fn value_display(raw: &str) -> (String, f32) {
     let shown = if raw.chars().count() > 6 {
         raw.replace(' ', "")
@@ -1694,7 +1738,8 @@ fn drag_normalized(current: f32, delta_y: f32) -> f32 {
     (current - delta_y * 0.005_f32).clamp(0.0_f32, 1.0_f32)
 }
 
-/// Rotary knob in a 40x64 cell: 36x36 well, 9 pips at r=12, 16x16 body.
+/// Rotary knob in a 44x64 cell: 9 pips at r=12 in a square well, 16x16 body. The whole width of the
+/// cell drags, not just the well.
 /// Returns true while the knob is being dragged.
 fn knob<P: Param>(
     ui: &mut egui::Ui,
@@ -1705,9 +1750,11 @@ fn knob<P: Param>(
     scale: f32,
 ) -> bool {
     let cell = ui.max_rect();
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(KNOB_FACE, KNOB_FACE) * scale,
-        egui::Sense::click_and_drag(),
+    let (hit_rect, response) =
+        ui.allocate_exact_size(cell.size(), egui::Sense::click_and_drag());
+    let rect = egui::Rect::from_center_size(
+        egui::pos2(hit_rect.center().x, hit_rect.top() + KNOB_FACE * scale * 0.5),
+        egui::Vec2::splat(KNOB_FACE * scale),
     );
 
     // Tracked unsnapped: reading the param back would undo small moves on stepped params
@@ -1757,7 +1804,13 @@ fn knob<P: Param>(
         2_u8,
         egui::Stroke::new(
             1.0_f32,
-            if enabled { group.dim() } else { BORDER_OFF },
+            if response.hovered() || active {
+                TEXT_2
+            } else if enabled {
+                group.dim()
+            } else {
+                BORDER_OFF
+            },
         ),
         egui::StrokeKind::Inside,
     );
@@ -1801,42 +1854,84 @@ fn knob<P: Param>(
     painter.circle_filled(center, 2.0_f32, TEXT_1);
 
     let raw = param.to_string();
-    // A bypassed card only shows its knobs until the pointer is over it; see `card`
+    // A bypassed card only shows its values while the pointer is over it; see `card`
     let reveal = ui
         .memory(|m| m.data.get_temp::<bool>(egui::Id::new(REVEAL_ID)))
         .unwrap_or(true);
-    // Dragging a knob takes the pointer off its card, and the value must stay readable meanwhile
-    if reveal || response.dragged() {
+    if scale > 1.0 {
+        // The card's title already names the hero knob, so it only needs its value
+        draw_text(
+            &painter,
+            egui::pos2(cell.center().x, rect.bottom() + 12.0_f32),
+            &raw.replace(' ', ""),
+            egui::FontId::monospace(TEXT_TITLE),
+            TEXT_1,
+            0.0_f32,
+        );
+    } else {
         let label = label_display(param.name());
         let label_sp = label_spacing(&painter, label);
         draw_text(
             &painter,
-            egui::pos2(cell.center().x, rect.bottom() + 7.0_f32),
+            egui::pos2(cell.center().x, rect.bottom() + 8.0_f32),
             label,
-            TEXT_SMALL,
+            label_font(),
             // TEXT_2 drops to about 4:1 on a lit card's tint
-            if enabled { TEXT_1 } else { TEXT_2 },
+            if enabled { TEXT_1 } else { TEXT_3 },
             label_sp,
         );
-        let (shown, spacing) = value_display(&raw);
-        draw_text(
-            &painter,
-            egui::pos2(cell.center().x, rect.bottom() + 20.0_f32),
-            &shown,
-            TEXT_SMALL,
-            if enabled { TEXT_1 } else { TEXT_2 },
-            spacing,
-        );
+        // Dragging a knob takes the pointer off its card, and the value must stay readable meanwhile
+        if reveal || active {
+            let (shown, spacing) = value_display(&raw);
+            draw_text(
+                &painter,
+                egui::pos2(cell.center().x, rect.bottom() + 21.0_f32),
+                &shown,
+                label_font(),
+                if enabled { TEXT_1 } else { TEXT_2 },
+                spacing,
+            );
+        }
     }
 
-    response.on_hover_text(raw);
+    response.on_hover_text(format!("{}: {raw}", param.name()));
     active
 }
 
-/// Segmented 1/4..1/32 control for the Beat Repeat division (one knob slot).
+/// The die in RANDOM's last knob slot. It only shows what a click on the card does; `card` handles
+/// the click itself.
+fn draw_die(ui: &egui::Ui, card_rect: egui::Rect) {
+    let hovered = ui.rect_contains_pointer(card_rect) && ui.ctx().dragged_id().is_none();
+    let slot = ui.max_rect().min + egui::vec2(4.0_f32 * KNOB_CELL_W, 0.0_f32);
+    let die = egui::Rect::from_min_size(
+        slot + egui::vec2((KNOB_CELL_W - KNOB_FACE) * 0.5_f32, 0.0_f32),
+        egui::Vec2::splat(KNOB_FACE),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(die, RADIUS_CARD, if hovered { TEXT_1 } else { GRP_UTIL });
+    for (x, y) in [(-1, -1), (1, -1), (0, 0), (-1, 1), (1, 1)] {
+        painter.rect_filled(
+            egui::Rect::from_center_size(
+                die.center() + egui::vec2(x as f32, y as f32) * 10.0_f32,
+                egui::Vec2::splat(6.0_f32),
+            ),
+            0_u8,
+            ON_INK,
+        );
+    }
+    draw_text(
+        painter,
+        egui::pos2(die.center().x, die.bottom() + 8.0_f32),
+        "Roll",
+        label_font(),
+        TEXT_1,
+        0.0_f32,
+    );
+}
+
+/// Segmented 1/4..1/32 control for the Beat Repeat division (four knob slots).
 fn division_at(
     ui: &mut egui::Ui,
-    slot: usize,
     param: &EnumParam<Division>,
     setter: &ParamSetter,
     group: Group,
@@ -1844,16 +1939,18 @@ fn division_at(
 ) -> bool {
     let base = ui.max_rect().min;
     let cell = egui::Rect::from_min_size(
-        base + egui::vec2(slot as f32 * (KNOB_CELL_W + KNOB_GAP), 0.0_f32),
-        egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+        base,
+        egui::vec2(4.0_f32 * KNOB_CELL_W, KNOB_CELL_H),
     );
     let mut cell_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(cell)
             .layout(egui::Layout::top_down(egui::Align::Center))
-            .id_salt(("div", slot)),
+            .id_salt("div"),
     );
     cell_ui.set_clip_rect(cell.intersect(ui.clip_rect()));
+    // Claim clicks on the caption strip so they don't fall through to bypass Beat Repeat.
+    let _ = cell_ui.interact(cell, cell_ui.id().with("cell_bg"), egui::Sense::click());
     let painter = cell_ui.painter().with_clip_rect(cell);
 
     let options = [
@@ -1864,18 +1961,32 @@ fn division_at(
     ];
     for (k, (label, div)) in options.iter().copied().enumerate() {
         let r = egui::Rect::from_min_size(
-            egui::pos2(cell.left(), cell.top() + 2.0_f32 + k as f32 * 13.0_f32),
-            egui::vec2(KNOB_CELL_W, 12.0_f32),
+            egui::pos2(
+                cell.left() + 1.0_f32 + k as f32 * KNOB_CELL_W,
+                cell.top() + 2.0_f32,
+            ),
+            egui::vec2(KNOB_CELL_W - 2.0_f32, 32.0_f32),
         );
         let resp = cell_ui.interact(r, cell_ui.id().with(("opt", k)), egui::Sense::click());
         let selected = param.value() == div;
-        painter.rect_filled(r, 0_u8, if selected { group.color() } else { LCD_WELL });
+        painter.rect_filled(
+            r,
+            RADIUS_CARD,
+            match (selected, enabled) {
+                (true, true) => group.color(),
+                // Still marked while bypassed, but not lit
+                (true, false) => group.dim(),
+                _ => LCD_WELL,
+            },
+        );
         painter.rect_stroke(
             r,
-            0_u8,
+            RADIUS_CARD,
             egui::Stroke::new(
                 1.0_f32,
-                if selected {
+                if resp.hovered() {
+                    TEXT_2
+                } else if selected {
                     group.color()
                 } else {
                     BORDER_OFF
@@ -1887,9 +1998,11 @@ fn division_at(
             r.center(),
             egui::Align2::CENTER_CENTER,
             label,
-            egui::FontId::monospace(TEXT_SMALL),
-            if selected {
+            label_font(),
+            if selected && enabled {
                 ON_INK
+            } else if selected {
+                TEXT_1
             } else if enabled {
                 TEXT_2
             } else {
@@ -1904,10 +2017,10 @@ fn division_at(
     }
     draw_text(
         &painter,
-        egui::pos2(cell.center().x, cell.top() + 58.0_f32),
-        "DIV",
-        TEXT_SMALL,
-        TEXT_2,
+        egui::pos2(cell.center().x, cell.top() + KNOB_FACE + 8.0_f32),
+        "Division",
+        label_font(),
+        if enabled { TEXT_1 } else { TEXT_3 },
         0.0_f32,
     );
     false
@@ -2141,9 +2254,573 @@ impl Svf {
     }
 }
 
+fn setup_style(egui_ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = PANEL_FILL;
+    visuals.override_text_color = Some(TEXT_1);
+    egui_ctx.set_visuals(visuals);
+    egui_ctx.set_fonts(rack_fonts());
+}
+
+/// The whole editor. Separate from `Plugin::editor` so `ui_snapshot` can run it without a window.
+fn draw_editor(egui_ctx: &egui::Context, setter: &ParamSetter, p: &RackParams) {
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::default()
+                .fill(PANEL_FILL)
+                .inner_margin(0.0_f32),
+        )
+        .show(egui_ctx, |ui| {
+            let full_rect = ui.max_rect();
+            // The shell's A and B buttons: A rolls RANDOM, B undoes the last roll
+            let (b_center, a_center) = shell_buttons(full_rect);
+            let hit = |center: egui::Pos2, id: &str| {
+                ui.interact(
+                    egui::Rect::from_center_size(
+                        center,
+                        egui::vec2(40.0_f32, 40.0_f32),
+                    ),
+                    ui.id().with(id),
+                    egui::Sense::click(),
+                )
+            };
+            let (b_btn, a_btn) = (hit(b_center, "btn_b"), hit(a_center, "btn_a"));
+            let a_btn = a_btn.on_hover_text("A: RANDOM");
+            let b_btn = b_btn.on_hover_text("B: undo the last RANDOM");
+            if a_btn.clicked() {
+                roll(ui, setter, p);
+            }
+            if b_btn.clicked() {
+                undo(ui, setter, p);
+            }
+            draw_gba_shell(
+                ui.painter(),
+                full_rect,
+                [
+                    b_btn.is_pointer_button_down_on(),
+                    a_btn.is_pointer_button_down_on(),
+                ],
+            );
+
+            let bezel_rect = full_rect.shrink2(egui::vec2(BEZEL_X, BEZEL_Y));
+            draw_screen_bezel(ui.painter(), bezel_rect);
+
+            let lcd_rect = egui::Rect::from_min_max(
+                full_rect.min + egui::vec2(LCD_X, LCD_TOP),
+                full_rect.max - egui::vec2(LCD_X, LCD_BOTTOM),
+            );
+            ui.painter().rect_filled(lcd_rect, 4_u8, LCD_BG);
+            ui.painter().rect_stroke(
+                lcd_rect,
+                4_u8,
+                egui::Stroke::new(2.0_f32, LCD_BORDER),
+                egui::StrokeKind::Inside,
+            );
+
+            // 1436x700 canvas -> lcd 1248x624 -> content 1232x608
+            let content = lcd_rect.shrink(8.0_f32);
+            let focus: usize = ui.memory(|m| {
+                m.data
+                    .get_temp(egui::Id::new("fxrack_focus"))
+                    .unwrap_or(usize::MAX)
+            });
+
+            ui.allocate_new_ui(
+                egui::UiBuilder::new().max_rect(content),
+                |ui| {
+                    let painter = ui.painter().clone();
+
+                    // LCD header: title / color key / undo count
+                    let header = egui::Rect::from_min_size(
+                        content.min,
+                        egui::vec2(content.width(), HEADER_H),
+                    );
+                    painter.text(
+                        egui::pos2(header.left(), header.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "23-SLOT STEREO FX ENGINE",
+                        label_font(),
+                        TEXT_2,
+                    );
+                    painter.text(
+                        egui::pos2(header.right(), header.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        // B steps back through the last rolls; this counts how many remain
+                        format!("UNDO {:02}", undo_depth(ui)),
+                        label_font(),
+                        if undo_depth(ui) > 0 { GRP_OUT } else { TEXT_3 },
+                    );
+                    for (k, (name, group)) in [
+                        ("Tone", Group::Tone),
+                        ("Sat", Group::Sat),
+                        ("Dyn", Group::Dyn),
+                        ("Time", Group::Time),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let x = header.right() - 304.0_f32 + k as f32 * 56.0_f32;
+                        painter.rect_filled(
+                            egui::Rect::from_center_size(
+                                egui::pos2(x, header.center().y),
+                                egui::vec2(8.0_f32, 8.0_f32),
+                            ),
+                            0_u8,
+                            group.color(),
+                        );
+                        painter.text(
+                            egui::pos2(x + 8.0_f32, header.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            name,
+                            label_font(),
+                            TEXT_2,
+                        );
+                    }
+
+                    let grid = egui::pos2(
+                        content.left(),
+                        content.top() + HEADER_H + HEADER_GAP,
+                    );
+                    let row_step = CARD_H + CARD_GAP;
+
+                    for row in 0..ROWS {
+                        for col in 0..COLS {
+                            let i = row * COLS + col;
+                            // The last row is only partly filled
+                            if i >= CHAIN.len() {
+                                break;
+                            }
+                            let (title, group) = CHAIN[i];
+                            let card_rect = egui::Rect::from_min_size(
+                                grid + egui::vec2(
+                                    col as f32 * (CARD_W + CARD_GAP),
+                                    row as f32 * row_step,
+                                ),
+                                egui::vec2(
+                                    if i == OUTPUT_INDEX {
+                                        let span = (COLS - 1 - col) as f32;
+                                        span * CARD_W + (span - 1.0) * CARD_GAP
+                                    } else {
+                                        CARD_W
+                                    },
+                                    row_height(row),
+                                ),
+                            );
+                            card(
+                                ui,
+                                card_rect,
+                                i,
+                                title,
+                                group,
+                                bypass_param(p, i),
+                                setter,
+                                focus == i,
+                                |ui, on| {
+                                    let mut a = false;
+                                    match i {
+                                    0 => {
+                                        a |= knob_at(ui, 0, &p.amp.gain, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.amp.bass, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.amp.mid, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.amp.treble, setter, group, on);
+                                        a |= knob_at(ui, 4, &p.amp.level, setter, group, on);
+                                    }
+                                    1 => {
+                                        a |= knob_at(ui, 0, &p.tube.drive, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.tube.bias, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.tube.mix, setter, group, on);
+                                    }
+                                    2 => {
+                                        a |= knob_at(ui, 0, &p.triode.drive, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.triode.bias, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.triode.tone, setter, group, on);
+                                    }
+                                    3 => {
+                                        a |= knob_at(ui, 0, &p.drive.amount, setter, group, on);
+                                    }
+                                    4 => {
+                                        a |= knob_at(ui, 0, &p.comp.threshold, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.comp.ratio, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.comp.attack, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.comp.release, setter, group, on);
+                                        a |= knob_at(ui, 4, &p.comp.makeup, setter, group, on);
+                                    }
+                                    5 => {
+                                        a |= knob_at(ui, 0, &p.tape.drive, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.tape.squash, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.tape.age, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.tape.mix, setter, group, on);
+                                    }
+                                    6 => {
+                                        a |= knob_at(ui, 0, &p.clipper.ceiling, setter, group, on);
+                                    }
+                                    7 => {
+                                        a |= knob_at(ui, 0, &p.filter.cutoff, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.filter.resonance, setter, group, on);
+                                    }
+                                    8 => {
+                                        a |= knob_at(ui, 0, &p.grain.size, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.grain.density, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.grain.spray, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.grain.pitch, setter, group, on);
+                                        a |= knob_at(ui, 4, &p.grain.mix, setter, group, on);
+                                    }
+                                    9 => {
+                                        a |= division_at(ui, &p.repeat.division, setter, group, on);
+                                        a |= knob_at(ui, 4, &p.repeat.mix, setter, group, on);
+                                    }
+                                    10 => {
+                                        a |= knob_at(ui, 0, &p.reverse.size, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.reverse.mix, setter, group, on);
+                                    }
+                                    11 => {
+                                        a |= knob_at(ui, 0, &p.doubler.time, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.doubler.depth, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.doubler.width, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.doubler.mix, setter, group, on);
+                                    }
+                                    12 => {
+                                        a |= knob_at(ui, 0, &p.slap.time, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.slap.feedback, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.slap.tone, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.slap.mix, setter, group, on);
+                                    }
+                                    13 => {
+                                        a |= knob_at(ui, 0, &p.delay.time, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.delay.feedback, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.delay.mix, setter, group, on);
+                                    }
+                                    14 => {
+                                        a |= knob_at(ui, 0, &p.gated.size, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.gated.threshold, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.gated.hold, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.gated.mix, setter, group, on);
+                                    }
+                                    15 => {
+                                        a |= knob_at(ui, 0, &p.shimmer.decay, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.shimmer.amount, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.shimmer.mix, setter, group, on);
+                                    }
+                                    16 => {
+                                        a |= knob_at(ui, 0, &p.chorus.rate, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.chorus.depth, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.chorus.mix, setter, group, on);
+                                    }
+                                    17 => {
+                                        a |= knob_at(ui, 0, &p.flanger.rate, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.flanger.depth, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.flanger.feedback, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.flanger.mix, setter, group, on);
+                                    }
+                                    18 => {
+                                        a |= knob_at(ui, 0, &p.phaser.rate, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.phaser.depth, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.phaser.feedback, setter, group, on);
+                                        a |= knob_at(ui, 3, &p.phaser.mix, setter, group, on);
+                                    }
+                                    19 => {
+                                        a |= knob_at(ui, 0, &p.crush.bits, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.crush.down, setter, group, on);
+                                        a |= knob_at(ui, 2, &p.crush.mix, setter, group, on);
+                                    }
+                                    20 => {
+                                        a |= knob_at(ui, 0, &p.widener.width, setter, group, on);
+                                    }
+                                    21 => {
+                                        a |= knob_at(ui, 0, &p.tapestop.stop, setter, group, on);
+                                        a |= knob_at(ui, 1, &p.tapestop.start, setter, group, on);
+                                    }
+                                    22 => {
+                                        let cell = egui::Rect::from_min_size(
+                                            ui.max_rect().min,
+                                            egui::vec2(
+                                                2.0_f32 * KNOB_CELL_W,
+                                                ui.max_rect().height(),
+                                            ),
+                                        );
+                                        a |= knob_in(
+                                            ui,
+                                            cell,
+                                            0,
+                                            OUTPUT_KNOB_SCALE,
+                                            &p.output,
+                                            setter,
+                                            group,
+                                            on,
+                                        );
+                                        // Group macros, each in its group's color, after the Output knob
+                                        for (k, (param, grp)) in [
+                                            (&p.group_tone, Group::Tone),
+                                            (&p.group_sat, Group::Sat),
+                                            (&p.group_dyn, Group::Dyn),
+                                            (&p.group_time, Group::Time),
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        {
+                                            let x = cell.right()
+                                                + 16.0_f32
+                                                + k as f32 * KNOB_CELL_W;
+                                            let knob_cell = egui::Rect::from_min_size(
+                                                egui::pos2(x, cell.top()),
+                                                egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+                                            );
+                                            a |= knob_in(
+                                                ui,
+                                                knob_cell,
+                                                k + 1,
+                                                1.0,
+                                                param,
+                                                setter,
+                                                grp,
+                                                on,
+                                            );
+                                        }
+                                        // Shelf EQ section, after the group macros
+                                        let eq_left = cell.right()
+                                            + 16.0_f32
+                                            + 4.0_f32 * KNOB_CELL_W
+                                            + 16.0_f32;
+                                        for (k, param) in [
+                                            &p.eq_low,
+                                            &p.eq_low_hz,
+                                            &p.eq_high,
+                                            &p.eq_high_hz,
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        {
+                                            let knob_cell = egui::Rect::from_min_size(
+                                                egui::pos2(
+                                                    eq_left
+                                                        + k as f32
+                                                            * KNOB_CELL_W,
+                                                    cell.top(),
+                                                ),
+                                                egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
+                                            );
+                                            a |= knob_in(
+                                                ui,
+                                                knob_cell,
+                                                k + 5,
+                                                1.0,
+                                                param,
+                                                setter,
+                                                Group::Tone,
+                                                on,
+                                            );
+                                        }
+                                        for (text, left) in [
+                                            ("Group mix", cell.right() + 16.0_f32),
+                                            ("Shelf EQ", eq_left),
+                                        ] {
+                                            // Up in the header, outside the knob row's clip
+                                            painter.text(
+                                                egui::pos2(
+                                                    left + 2.0_f32 * KNOB_CELL_W,
+                                                    card_rect.top()
+                                                        + CARD_BORDER
+                                                        + CARD_MARGIN
+                                                        + CARD_HEADER_H * 0.5_f32,
+                                                ),
+                                                egui::Align2::CENTER_CENTER,
+                                                text,
+                                                label_font(),
+                                                TEXT_2,
+                                            );
+                                        }
+                                        // Dividers between the Output, group and EQ sections
+                                        for x in
+                                            [cell.right() + 8.0_f32, eq_left - 8.0_f32]
+                                        {
+                                            ui.painter().line_segment(
+                                                [
+                                                    egui::pos2(x, cell.top() + 4.0_f32),
+                                                    egui::pos2(
+                                                        x,
+                                                        cell.top() + KNOB_CELL_H,
+                                                    ),
+                                                ],
+                                                egui::Stroke::new(1.0_f32, LCD_BORDER),
+                                            );
+                                        }
+                                    }
+                                    _ => {}
+                                    }
+                                    a
+                                },
+                            );
+                        }
+                    }
+
+                    // RANDOM isn't part of the signal chain
+                    let random_index = CHAIN.len();
+                    let random_rect = egui::Rect::from_min_size(
+                        grid + egui::vec2(
+                            RANDOM_COL as f32 * (CARD_W + CARD_GAP),
+                            (OUTPUT_INDEX / COLS) as f32 * row_step,
+                        ),
+                        egui::vec2(CARD_W, LAST_ROW_H),
+                    );
+                    let rolled = card(
+                        ui,
+                        random_rect,
+                        random_index,
+                        "RANDOM",
+                        Group::Util,
+                        None,
+                        setter,
+                        focus == random_index,
+                        |ui, on| {
+                            let group = Group::Util;
+                            let mut a = false;
+                            a |= knob_at(ui, 0, &p.random_amount, setter, group, on);
+                            a |= knob_at(ui, 1, &p.random_range, setter, group, on);
+                            a |= knob_at(ui, 2, &p.random_chance, setter, group, on);
+                            a |= knob_at(ui, 3, &p.random_mods, setter, group, on);
+                            draw_die(ui, random_rect);
+                            a
+                        },
+                    );
+                    if rolled {
+                        roll(ui, setter, p);
+                    }
+                    // Flow triangles: only in the column gaps of each row
+                    for row in 0..ROWS {
+                        for col in 0..COLS - 1 {
+                            if row * COLS + col + 1 >= CHAIN.len() {
+                                break;
+                            }
+                            let cx = grid.x
+                                + (col + 1) as f32 * CARD_W
+                                + col as f32 * CARD_GAP
+                                + CARD_GAP * 0.5_f32;
+                            let cy = grid.y
+                                + row as f32 * row_step
+                                + row_height(row) * 0.5_f32;
+                            painter.add(egui::Shape::convex_polygon(
+                                vec![
+                                    egui::pos2(cx - 3.0_f32, cy - 4.0_f32),
+                                    egui::pos2(cx + 4.0_f32, cy),
+                                    egui::pos2(cx - 3.0_f32, cy + 4.0_f32),
+                                ],
+                                FLOW,
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    }
+
+                    // Chain rail
+                    let rail_top = grid.y + (ROWS - 1) as f32 * row_step + LAST_ROW_H + RAIL_GAP;
+                    let rail = egui::Rect::from_min_size(
+                        egui::pos2(content.left(), rail_top),
+                        egui::vec2(content.width(), RAIL_H),
+                    );
+                    // Click a number to turn its module on or off; drag across the
+                    // numbers to give every one the state the first one got
+                    let rail_resp =
+                        ui.interact(rail, ui.id().with("rail"), egui::Sense::click_and_drag());
+                    let paint_id = egui::Id::new("fxrack_rail_paint");
+                    // A new press always starts a new stroke, even if no frame ran
+                    // between the last release and this press to clear the old one
+                    if ui.input(|i| i.pointer.primary_pressed()) {
+                        ui.memory_mut(|m| m.data.remove::<bool>(paint_id));
+                    }
+                    if rail_resp.is_pointer_button_down_on()
+                        && ui.input(|i| i.pointer.primary_down())
+                    {
+                        let slot = ui
+                            .input(|i| i.pointer.interact_pos())
+                            .and_then(|pos| rail_slot(pos.x - rail.left()));
+                        if let Some(i) = slot {
+                            if let Some(b) = bypass_param(p, i) {
+                                let paint = ui.memory_mut(|m| {
+                                    *m.data.get_temp_mut_or(paint_id, !b.value())
+                                });
+                                if b.value() != paint {
+                                    setter.begin_set_parameter(b);
+                                    setter.set_parameter(b, paint);
+                                    setter.end_set_parameter(b);
+                                }
+                            }
+                            ui.memory_mut(|m| {
+                                m.data.insert_temp(egui::Id::new("fxrack_focus"), i)
+                            });
+                        }
+                    } else {
+                        ui.memory_mut(|m| m.data.remove::<bool>(paint_id));
+                    }
+                    let hovered_slot = rail_resp
+                        .hover_pos()
+                        .and_then(|pos| rail_slot(pos.x - rail.left()));
+                    for i in 0..CHAIN.len() {
+                        let g = CHAIN[i].1;
+                        let slot = egui::Rect::from_min_size(
+                            egui::pos2(
+                                rail.left()
+                                    + i as f32 * (RAIL_SLOT_W + RAIL_SLOT_GAP),
+                                rail.top(),
+                            ),
+                            egui::vec2(RAIL_SLOT_W, RAIL_H),
+                        );
+                        let onp = bypass_param(p, i).is_none_or(|b| b.value());
+                        painter.rect_filled(
+                            slot,
+                            0_u8,
+                            if onp { g.color() } else { BORDER_OFF },
+                        );
+                        if hovered_slot == Some(i) && i != OUTPUT_INDEX {
+                            painter.rect_stroke(
+                                slot,
+                                0_u8,
+                                egui::Stroke::new(2.0_f32, FOCUS),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        if i > 0 && i % COLS == 0 {
+                            let x = slot.left() - RAIL_SLOT_GAP * 0.5_f32;
+                            painter.line_segment(
+                                [
+                                    egui::pos2(x, rail.top()),
+                                    egui::pos2(x, rail.bottom()),
+                                ],
+                                egui::Stroke::new(1.0_f32, LCD_BORDER),
+                            );
+                        }
+                        let label = if i == OUTPUT_INDEX {
+                            "OUT".to_owned()
+                        } else {
+                            format!("{:02}", i + 1)
+                        };
+                        painter.text(
+                            slot.center(),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::monospace(TEXT_TITLE),
+                            if onp { ON_INK } else { TEXT_2 },
+                        );
+                    }
+                },
+            );
+
+            // Quick brightening of the screen after a roll or an undo, drawn over the cards
+            let flash_age = ui
+                .memory(|m| m.data.get_temp::<f64>(egui::Id::new(FLASH_ID)))
+                .map(|at| ui.input(|i| i.time) - at);
+            if let Some(age) = flash_age.filter(|age| *age < 0.25) {
+                ui.ctx().request_repaint();
+                ui.painter().rect_filled(
+                    lcd_rect,
+                    4_u8,
+                    Color32::from_white_alpha((40.0 * (1.0 - age / 0.25)) as u8),
+                );
+            }
+        });
+}
+
 impl Plugin for MultiFxRack {
     const NAME: &'static str = "Multi FX Rack";
-    const VENDOR: &'static str = "sungha";
+    const VENDOR: &'static str = "EON Audio";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -2175,544 +2852,8 @@ impl Plugin for MultiFxRack {
         create_egui_editor(
             self.params.editor_state.clone(),
             (),
-            |egui_ctx, _| {
-                let mut visuals = egui::Visuals::dark();
-                visuals.panel_fill = PANEL_FILL;
-                visuals.override_text_color = Some(TEXT_1);
-                egui_ctx.set_visuals(visuals);
-                egui_ctx.set_fonts(rack_fonts());
-            },
-            move |egui_ctx, setter, _state| {
-                egui::CentralPanel::default()
-                    .frame(
-                        egui::Frame::default()
-                            .fill(PANEL_FILL)
-                            .inner_margin(0.0_f32),
-                    )
-                    .show(egui_ctx, |ui| {
-                        let full_rect = ui.max_rect();
-                        // The shell's A and B buttons: A rolls RANDOM, B undoes the last roll
-                        let (b_center, a_center) = shell_buttons(full_rect);
-                        let hit = |center: egui::Pos2, id: &str| {
-                            ui.interact(
-                                egui::Rect::from_center_size(
-                                    center,
-                                    egui::vec2(32.0_f32, 32.0_f32),
-                                ),
-                                ui.id().with(id),
-                                egui::Sense::click(),
-                            )
-                        };
-                        let (b_btn, a_btn) = (hit(b_center, "btn_b"), hit(a_center, "btn_a"));
-                        let a_btn = a_btn.on_hover_text("A: RANDOM");
-                        let b_btn = b_btn.on_hover_text("B: undo the last RANDOM");
-                        if a_btn.clicked() {
-                            roll(ui, setter, &p);
-                        }
-                        if b_btn.clicked() {
-                            undo(ui, setter, &p);
-                        }
-                        draw_gba_shell(
-                            ui.painter(),
-                            full_rect,
-                            [
-                                b_btn.is_pointer_button_down_on(),
-                                a_btn.is_pointer_button_down_on(),
-                            ],
-                        );
-
-                        let bezel_rect = egui::Rect::from_min_max(
-                            full_rect.min + egui::vec2(104.0_f32, 16.0_f32),
-                            full_rect.min
-                                + egui::vec2(
-                                    full_rect.width() - 104.0_f32,
-                                    full_rect.height() - 16.0_f32,
-                                ),
-                        );
-                        draw_screen_bezel(ui.painter(), bezel_rect);
-
-                        let lcd_rect = egui::Rect::from_min_max(
-                            full_rect.min + egui::vec2(114.0_f32, 38.0_f32),
-                            full_rect.min
-                                + egui::vec2(
-                                    full_rect.width() - 114.0_f32,
-                                    full_rect.height() - 46.0_f32,
-                                ),
-                        );
-                        ui.painter().rect_filled(lcd_rect, 4_u8, LCD_BG);
-                        ui.painter().rect_stroke(
-                            lcd_rect,
-                            4_u8,
-                            egui::Stroke::new(2.0_f32, LCD_BORDER),
-                            egui::StrokeKind::Inside,
-                        );
-
-                        // 1436x700 canvas -> lcd 1208x616 -> content 1192x600
-                        let content = lcd_rect.shrink(8.0_f32);
-                        let focus: usize = ui.memory(|m| {
-                            m.data
-                                .get_temp(egui::Id::new("fxrack_focus"))
-                                .unwrap_or(usize::MAX)
-                        });
-
-                        ui.allocate_new_ui(
-                            egui::UiBuilder::new().max_rect(content),
-                            |ui| {
-                                let painter = ui.painter().clone();
-
-                                // LCD header: title / undo count
-                                let header = egui::Rect::from_min_size(
-                                    content.min,
-                                    egui::vec2(content.width(), HEADER_H),
-                                );
-                                painter.text(
-                                    egui::pos2(header.left(), header.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    "23-SLOT STEREO FX ENGINE",
-                                    egui::FontId::monospace(TEXT_SMALL),
-                                    TEXT_2,
-                                );
-                                painter.text(
-                                    egui::pos2(header.right(), header.center().y),
-                                    egui::Align2::RIGHT_CENTER,
-                                    // B steps back through the last rolls; this counts how many remain
-                                    format!("UNDO {:02}", undo_depth(ui)),
-                                    egui::FontId::monospace(TEXT_SMALL),
-                                    if undo_depth(ui) > 0 { GRP_OUT } else { TEXT_3 },
-                                );
-
-                                let grid = egui::pos2(
-                                    content.left(),
-                                    content.top() + HEADER_H + HEADER_GAP,
-                                );
-                                let row_step = CARD_H + CARD_GAP;
-
-                                for row in 0..ROWS {
-                                    for col in 0..COLS {
-                                        let i = row * COLS + col;
-                                        // The last row is only partly filled
-                                        if i >= CHAIN.len() {
-                                            break;
-                                        }
-                                        let (title, group) = CHAIN[i];
-                                        let card_rect = egui::Rect::from_min_size(
-                                            grid + egui::vec2(
-                                                col as f32 * (CARD_W + CARD_GAP),
-                                                row as f32 * row_step,
-                                            ),
-                                            egui::vec2(
-                                                if i == OUTPUT_INDEX {
-                                                    let span = (COLS - 1 - col) as f32;
-                                                    span * CARD_W + (span - 1.0) * CARD_GAP
-                                                } else {
-                                                    CARD_W
-                                                },
-                                                CARD_H,
-                                            ),
-                                        );
-                                        card(
-                                            ui,
-                                            card_rect,
-                                            i,
-                                            title,
-                                            group,
-                                            bypass_param(&p, i),
-                                            setter,
-                                            focus == i,
-                                            |ui, on| {
-                                                let mut a = false;
-                                                match i {
-                                                0 => {
-                                                    a |= knob_at(ui, 0, &p.amp.gain, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.amp.bass, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.amp.mid, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.amp.treble, setter, group, on);
-                                                    a |= knob_at(ui, 4, &p.amp.level, setter, group, on);
-                                                }
-                                                1 => {
-                                                    a |= knob_at(ui, 0, &p.tube.drive, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.tube.bias, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.tube.mix, setter, group, on);
-                                                }
-                                                2 => {
-                                                    a |= knob_at(ui, 0, &p.triode.drive, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.triode.bias, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.triode.tone, setter, group, on);
-                                                }
-                                                3 => {
-                                                    a |= knob_at(ui, 0, &p.drive.amount, setter, group, on);
-                                                }
-                                                4 => {
-                                                    a |= knob_at(ui, 0, &p.comp.threshold, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.comp.ratio, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.comp.attack, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.comp.release, setter, group, on);
-                                                    a |= knob_at(ui, 4, &p.comp.makeup, setter, group, on);
-                                                }
-                                                5 => {
-                                                    a |= knob_at(ui, 0, &p.tape.drive, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.tape.squash, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.tape.age, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.tape.mix, setter, group, on);
-                                                }
-                                                6 => {
-                                                    a |= knob_at(ui, 0, &p.clipper.ceiling, setter, group, on);
-                                                }
-                                                7 => {
-                                                    a |= knob_at(ui, 0, &p.filter.cutoff, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.filter.resonance, setter, group, on);
-                                                }
-                                                8 => {
-                                                    a |= knob_at(ui, 0, &p.grain.size, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.grain.density, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.grain.spray, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.grain.pitch, setter, group, on);
-                                                    a |= knob_at(ui, 4, &p.grain.mix, setter, group, on);
-                                                }
-                                                9 => {
-                                                    a |= division_at(ui, 0, &p.repeat.division, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.repeat.mix, setter, group, on);
-                                                }
-                                                10 => {
-                                                    a |= knob_at(ui, 0, &p.reverse.size, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.reverse.mix, setter, group, on);
-                                                }
-                                                11 => {
-                                                    a |= knob_at(ui, 0, &p.doubler.time, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.doubler.depth, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.doubler.width, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.doubler.mix, setter, group, on);
-                                                }
-                                                12 => {
-                                                    a |= knob_at(ui, 0, &p.slap.time, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.slap.feedback, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.slap.tone, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.slap.mix, setter, group, on);
-                                                }
-                                                13 => {
-                                                    a |= knob_at(ui, 0, &p.delay.time, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.delay.feedback, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.delay.mix, setter, group, on);
-                                                }
-                                                14 => {
-                                                    a |= knob_at(ui, 0, &p.gated.size, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.gated.threshold, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.gated.hold, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.gated.mix, setter, group, on);
-                                                }
-                                                15 => {
-                                                    a |= knob_at(ui, 0, &p.shimmer.decay, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.shimmer.amount, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.shimmer.mix, setter, group, on);
-                                                }
-                                                16 => {
-                                                    a |= knob_at(ui, 0, &p.chorus.rate, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.chorus.depth, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.chorus.mix, setter, group, on);
-                                                }
-                                                17 => {
-                                                    a |= knob_at(ui, 0, &p.flanger.rate, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.flanger.depth, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.flanger.feedback, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.flanger.mix, setter, group, on);
-                                                }
-                                                18 => {
-                                                    a |= knob_at(ui, 0, &p.phaser.rate, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.phaser.depth, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.phaser.feedback, setter, group, on);
-                                                    a |= knob_at(ui, 3, &p.phaser.mix, setter, group, on);
-                                                }
-                                                19 => {
-                                                    a |= knob_at(ui, 0, &p.crush.bits, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.crush.down, setter, group, on);
-                                                    a |= knob_at(ui, 2, &p.crush.mix, setter, group, on);
-                                                }
-                                                20 => {
-                                                    a |= knob_at(ui, 0, &p.widener.width, setter, group, on);
-                                                }
-                                                21 => {
-                                                    a |= knob_at(ui, 0, &p.tapestop.stop, setter, group, on);
-                                                    a |= knob_at(ui, 1, &p.tapestop.start, setter, group, on);
-                                                }
-                                                22 => {
-                                                    let cell = egui::Rect::from_min_size(
-                                                        ui.max_rect().min,
-                                                        egui::vec2(
-                                                            KNOB_CELL_W * OUTPUT_KNOB_SCALE,
-                                                            ui.max_rect().height(),
-                                                        ),
-                                                    );
-                                                    a |= knob_in(
-                                                        ui,
-                                                        cell,
-                                                        0,
-                                                        OUTPUT_KNOB_SCALE,
-                                                        &p.output,
-                                                        setter,
-                                                        group,
-                                                        on,
-                                                    );
-                                                    // Group macros, each in its group's color, after the Output knob
-                                                    for (k, (param, grp)) in [
-                                                        (&p.group_tone, Group::Tone),
-                                                        (&p.group_sat, Group::Sat),
-                                                        (&p.group_dyn, Group::Dyn),
-                                                        (&p.group_time, Group::Time),
-                                                    ]
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    {
-                                                        let x = cell.right()
-                                                            + 16.0_f32
-                                                            + k as f32 * (KNOB_CELL_W + KNOB_GAP);
-                                                        let knob_cell = egui::Rect::from_min_size(
-                                                            egui::pos2(x, cell.top()),
-                                                            egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
-                                                        );
-                                                        a |= knob_in(
-                                                            ui,
-                                                            knob_cell,
-                                                            k + 1,
-                                                            1.0,
-                                                            param,
-                                                            setter,
-                                                            grp,
-                                                            on,
-                                                        );
-                                                    }
-                                                    // Shelf EQ section, after the group macros
-                                                    let eq_left = cell.right()
-                                                        + 16.0_f32
-                                                        + 4.0_f32 * (KNOB_CELL_W + KNOB_GAP)
-                                                        + 16.0_f32;
-                                                    for (k, param) in [
-                                                        &p.eq_low,
-                                                        &p.eq_low_hz,
-                                                        &p.eq_high,
-                                                        &p.eq_high_hz,
-                                                    ]
-                                                    .into_iter()
-                                                    .enumerate()
-                                                    {
-                                                        let knob_cell = egui::Rect::from_min_size(
-                                                            egui::pos2(
-                                                                eq_left
-                                                                    + k as f32
-                                                                        * (KNOB_CELL_W + KNOB_GAP),
-                                                                cell.top(),
-                                                            ),
-                                                            egui::vec2(KNOB_CELL_W, KNOB_CELL_H),
-                                                        );
-                                                        a |= knob_in(
-                                                            ui,
-                                                            knob_cell,
-                                                            k + 5,
-                                                            1.0,
-                                                            param,
-                                                            setter,
-                                                            Group::Tone,
-                                                            on,
-                                                        );
-                                                    }
-                                                    // Dividers between the Output, group and EQ sections
-                                                    for x in
-                                                        [cell.right() + 8.0_f32, eq_left - 8.0_f32]
-                                                    {
-                                                        ui.painter().line_segment(
-                                                            [
-                                                                egui::pos2(x, cell.top() + 4.0_f32),
-                                                                egui::pos2(
-                                                                    x,
-                                                                    cell.top() + KNOB_CELL_H,
-                                                                ),
-                                                            ],
-                                                            egui::Stroke::new(1.0_f32, LCD_BORDER),
-                                                        );
-                                                    }
-                                                }
-                                                _ => {}
-                                                }
-                                                a
-                                            },
-                                        );
-                                    }
-                                }
-
-                                // RANDOM isn't part of the signal chain
-                                let random_index = CHAIN.len();
-                                let random_rect = egui::Rect::from_min_size(
-                                    grid + egui::vec2(
-                                        RANDOM_COL as f32 * (CARD_W + CARD_GAP),
-                                        (OUTPUT_INDEX / COLS) as f32 * row_step,
-                                    ),
-                                    egui::vec2(CARD_W, CARD_H),
-                                );
-                                let rolled = card(
-                                    ui,
-                                    random_rect,
-                                    random_index,
-                                    "RANDOM",
-                                    Group::Util,
-                                    None,
-                                    setter,
-                                    focus == random_index,
-                                    |ui, on| {
-                                        let group = Group::Util;
-                                        let mut a = false;
-                                        a |= knob_at(ui, 0, &p.random_amount, setter, group, on);
-                                        a |= knob_at(ui, 1, &p.random_range, setter, group, on);
-                                        a |= knob_at(ui, 2, &p.random_chance, setter, group, on);
-                                        a |= knob_at(ui, 3, &p.random_mods, setter, group, on);
-                                        a
-                                    },
-                                );
-                                if rolled {
-                                    roll(ui, setter, &p);
-                                }
-                                painter.text(
-                                    egui::pos2(
-                                        random_rect.right() - CARD_BORDER - CARD_MARGIN,
-                                        random_rect.top() + CARD_BORDER + CARD_MARGIN + 10.0_f32,
-                                    ),
-                                    egui::Align2::RIGHT_CENTER,
-                                    "CLICK TO ROLL",
-                                    egui::FontId::monospace(TEXT_SMALL),
-                                    TEXT_2,
-                                );
-
-                                // Flow triangles: only in the column gaps of each row
-                                for row in 0..ROWS {
-                                    for col in 0..COLS - 1 {
-                                        if row * COLS + col + 1 >= CHAIN.len() {
-                                            break;
-                                        }
-                                        let cx = grid.x
-                                            + (col + 1) as f32 * CARD_W
-                                            + col as f32 * CARD_GAP
-                                            + CARD_GAP * 0.5_f32;
-                                        let cy = grid.y
-                                            + row as f32 * row_step
-                                            + CARD_H * 0.5_f32;
-                                        painter.add(egui::Shape::convex_polygon(
-                                            vec![
-                                                egui::pos2(cx - 3.0_f32, cy - 4.0_f32),
-                                                egui::pos2(cx + 4.0_f32, cy),
-                                                egui::pos2(cx - 3.0_f32, cy + 4.0_f32),
-                                            ],
-                                            FLOW,
-                                            egui::Stroke::NONE,
-                                        ));
-                                    }
-                                }
-
-                                // Chain rail
-                                let rail_top = grid.y + ROWS as f32 * row_step - CARD_GAP + RAIL_GAP;
-                                let rail = egui::Rect::from_min_size(
-                                    egui::pos2(content.left(), rail_top),
-                                    egui::vec2(content.width(), RAIL_H),
-                                );
-                                // Click a number to turn its module on or off; drag across the
-                                // numbers to give every one the state the first one got
-                                let rail_resp =
-                                    ui.interact(rail, ui.id().with("rail"), egui::Sense::click_and_drag());
-                                let paint_id = egui::Id::new("fxrack_rail_paint");
-                                // A new press always starts a new stroke, even if no frame ran
-                                // between the last release and this press to clear the old one
-                                if ui.input(|i| i.pointer.primary_pressed()) {
-                                    ui.memory_mut(|m| m.data.remove::<bool>(paint_id));
-                                }
-                                if rail_resp.is_pointer_button_down_on() {
-                                    let slot = ui
-                                        .input(|i| i.pointer.interact_pos())
-                                        .and_then(|pos| rail_slot(pos.x - rail.left()));
-                                    if let Some(i) = slot {
-                                        if let Some(b) = bypass_param(&p, i) {
-                                            let paint = ui.memory_mut(|m| {
-                                                *m.data.get_temp_mut_or(paint_id, !b.value())
-                                            });
-                                            if b.value() != paint {
-                                                setter.begin_set_parameter(b);
-                                                setter.set_parameter(b, paint);
-                                                setter.end_set_parameter(b);
-                                            }
-                                        }
-                                        ui.memory_mut(|m| {
-                                            m.data.insert_temp(egui::Id::new("fxrack_focus"), i)
-                                        });
-                                    }
-                                } else {
-                                    ui.memory_mut(|m| m.data.remove::<bool>(paint_id));
-                                }
-                                for i in 0..CHAIN.len() {
-                                    let g = CHAIN[i].1;
-                                    let slot = egui::Rect::from_min_size(
-                                        egui::pos2(
-                                            rail.left()
-                                                + i as f32 * (RAIL_SLOT_W + RAIL_SLOT_GAP),
-                                            rail.top(),
-                                        ),
-                                        egui::vec2(RAIL_SLOT_W, RAIL_H),
-                                    );
-                                    let onp = bypass_param(&p, i).map_or(true, |b| b.value());
-                                    painter.rect_filled(
-                                        slot,
-                                        0_u8,
-                                        if onp { g.color() } else { BORDER_OFF },
-                                    );
-                                    if i > 0 && i % COLS == 0 {
-                                        let x = slot.left() - RAIL_SLOT_GAP * 0.5_f32;
-                                        painter.line_segment(
-                                            [
-                                                egui::pos2(x, rail.top()),
-                                                egui::pos2(x, rail.bottom()),
-                                            ],
-                                            egui::Stroke::new(1.0_f32, LCD_BORDER),
-                                        );
-                                    }
-                                    let label = if i == OUTPUT_INDEX {
-                                        "OUT".to_owned()
-                                    } else {
-                                        format!("{:02}", i + 1)
-                                    };
-                                    painter.text(
-                                        slot.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        label,
-                                        egui::FontId::monospace(TEXT_SMALL),
-                                        if onp { ON_INK } else { TEXT_2 },
-                                    );
-                                }
-                            },
-                        );
-
-                        // Quick brightening of the screen after a roll or an undo, drawn over the cards
-                        let flash_age = ui
-                            .memory(|m| m.data.get_temp::<f64>(egui::Id::new(FLASH_ID)))
-                            .map(|at| ui.input(|i| i.time) - at);
-                        if let Some(age) = flash_age.filter(|age| *age < 0.25) {
-                            ui.ctx().request_repaint();
-                            ui.painter().rect_filled(
-                                lcd_rect,
-                                4_u8,
-                                Color32::from_white_alpha((40.0 * (1.0 - age / 0.25)) as u8),
-                            );
-                        }
-
-                        // Wrap markers in the right shell margin
-                        let grid_y = content.top() + HEADER_H + HEADER_GAP;
-                        let row_step = CARD_H + CARD_GAP;
-                        for row in 1..ROWS {
-                            let y = grid_y + row as f32 * row_step - CARD_GAP * 0.5_f32;
-                            ui.painter().text(
-                                egui::pos2(lcd_rect.right() + 14.0_f32, y),
-                                egui::Align2::LEFT_CENTER,
-                                format!("> {:02}", row * COLS + 1),
-                                egui::FontId::monospace(TEXT_SMALL),
-                                TEXT_2,
-                            );
-                        }
-                    });
-            },
+            |egui_ctx, _| setup_style(egui_ctx),
+            move |egui_ctx, setter, _state| draw_editor(egui_ctx, setter, &p),
         )
     }
 
@@ -3178,13 +3319,13 @@ mod tests {
     }
 
     #[test]
-    fn knob_text_fits_40px_cell() {
+    fn knob_text_fits_its_cell() {
         let ctx = egui::Context::default();
         ctx.set_fonts(rack_fonts());
         ctx.begin_pass(egui::RawInput::default());
         let width = |text: &str| {
             ctx.fonts(|f| {
-                f.layout_no_wrap(text.to_owned(), egui::FontId::monospace(TEXT_SMALL), TEXT_2)
+                f.layout_no_wrap(text.to_owned(), label_font(), TEXT_2)
                     .size()
                     .x
             })
