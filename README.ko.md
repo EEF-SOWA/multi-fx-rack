@@ -119,7 +119,7 @@ pluginval --strictness-level 10 --validate "target/bundled/Multi FX Rack.vst3"
 
 ## 라이선스
 
-이 저장소의 코드는 `Cargo.toml`에 명시된 대로 ISC 라이선스를 따릅니다.
+이 저장소의 코드는 ISC 라이선스를 따릅니다([LICENSE](LICENSE) 참고, `Cargo.toml`에도 명시).
 
 - **VST3 빌드**: nih-plug의 VST3 바인딩은 GPLv3이므로, VST3 빌드를 배포할 경우 GPLv3 조건을 준수해야 합니다.
 - **Silkscreen** (`assets/Silkscreen-Regular.ttf`): SIL Open Font License 1.1 ([`assets/Silkscreen-OFL.txt`](assets/Silkscreen-OFL.txt) 참고). 출처: [google/fonts](https://github.com/google/fonts/tree/main/ofl/silkscreen).

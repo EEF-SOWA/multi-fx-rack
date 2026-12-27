@@ -136,8 +136,8 @@ from [nih-plug#286](https://github.com/robbert-vdh/nih-plug/pull/286). See
 
 ## License
 
-The code in this repository is under the ISC license, as declared in
-`Cargo.toml`.
+The code in this repository is licensed under the ISC License; see
+[LICENSE](LICENSE) (also declared in `Cargo.toml`).
 
 - **VST3 builds**: nih-plug's VST3 bindings are GPLv3, so any VST3 build you
   distribute must comply with the GPLv3.
