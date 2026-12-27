@@ -1395,22 +1395,13 @@ fn draw_screen_bezel(painter: &egui::Painter, bezel_rect: egui::Rect) {
         TEXT_3,
     );
 
-    // Wordmark below the screen: MULTI FX ADVANCE
-    let wordmark_y = bezel_rect.bottom() - 15.0_f32;
+    // Wordmark below the screen
     painter.text(
-        // The two words meet at the bezel's center, whatever their widths
-        egui::pos2(bezel_rect.center().x - 5.0_f32, wordmark_y),
-        egui::Align2::RIGHT_CENTER,
-        "MULTI FX",
+        egui::pos2(bezel_rect.center().x, bezel_rect.bottom() - 15.0_f32),
+        egui::Align2::CENTER_CENTER,
+        "Pocket23",
         egui::FontId::monospace(TEXT_TITLE),
         Color32::from_rgb(0xd2, 0xd8, 0xeb),
-    );
-    painter.text(
-        egui::pos2(bezel_rect.center().x + 5.0_f32, wordmark_y),
-        egui::Align2::LEFT_CENTER,
-        "ADVANCE",
-        egui::FontId::monospace(TEXT_TITLE),
-        Color32::from_rgb(0x3e, 0x8f, 0xf7),
     );
 }
 
@@ -2819,9 +2810,9 @@ fn draw_editor(egui_ctx: &egui::Context, setter: &ParamSetter, p: &RackParams) {
 }
 
 impl Plugin for MultiFxRack {
-    const NAME: &'static str = "Multi FX Rack";
+    const NAME: &'static str = "Pocket23";
     const VENDOR: &'static str = "EON Audio";
-    const URL: &'static str = "";
+    const URL: &'static str = "https://github.com/EEF-SOWA/pocket23";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 

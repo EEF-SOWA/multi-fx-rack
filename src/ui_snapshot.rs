@@ -1,7 +1,7 @@
 //! Runs the real editor code without a window or a GPU: checks the layout from egui's shape list,
 //! and draws it to a PNG with a small software rasterizer.
 //!
-//! `UPDATE_SCREENSHOT=1 cargo test --lib ui_snapshot` rewrites `docs/multi-fx-rack-ui.png`.
+//! `UPDATE_SCREENSHOT=1 cargo test --lib ui_snapshot` rewrites `docs/pocket23-ui.png`.
 
 use super::*;
 use egui::epaint::{ClippedShape, Primitive, Vertex};
@@ -313,7 +313,7 @@ fn screenshot_keeps_accents_under_a_tenth_of_the_screen() {
     }
 
     if update {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/multi-fx-rack-ui.png");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/docs/pocket23-ui.png");
         let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
         let mut encoder = png::Encoder::new(file, image.size[0] as u32, image.size[1] as u32);
         encoder.set_color(png::ColorType::Rgb);
