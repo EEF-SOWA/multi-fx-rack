@@ -3224,7 +3224,7 @@ fn input_frame(mut samples: impl Iterator<Item = f32>) -> fx::Frame {
 }
 
 impl ClapPlugin for MultiFxRack {
-    const CLAP_ID: &'static str = "com.sungha.multi-fx-rack";
+    const CLAP_ID: &'static str = "audio.eon.pocket23";
     const CLAP_DESCRIPTION: Option<&'static str> =
         Some("23-slot channel strip: amp, tube, triode, drive, comp, tape, clipper, filter, granulizer, beat repeat, reverser, doubler, slap, delay, gated reverb, shimmer, chorus, flanger, phaser, bitcrusher, widener, tape stop");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
@@ -3246,7 +3246,7 @@ impl ClapPlugin for MultiFxRack {
 }
 
 impl Vst3Plugin for MultiFxRack {
-    const VST3_CLASS_ID: [u8; 16] = *b"MultiFxRackSungh";
+    const VST3_CLASS_ID: [u8; 16] = *b"EonPocket2300001";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
         Vst3SubCategory::Fx,
         Vst3SubCategory::Distortion,
